@@ -3,16 +3,23 @@ import { Download, KeyRound, Loader2, RadioTower } from 'lucide-react';
 import { supabase, supabaseAnonKey, supabaseUrl } from '@/lib/supabase';
 import { timeAgo } from '@/lib/format';
 import type { RelayGroup, RelayMember } from '@/lib/relay';
+import gatewayScript from './gateway/relay_gateway.py?raw';
+import gatewayBat from './gateway/start_gateway.bat?raw';
 
-const PROGRAM_FILES = ['relay_gateway.py', 'start_gateway.bat'];
+const PROGRAM_FILES = [
+  { name: 'relay_gateway.py', text: gatewayScript },
+  { name: 'start_gateway.bat', text: gatewayBat.replace(/\r?\n/g, '\r\n') },
+];
 
 function downloadText(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/octet-stream' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function RelayGatewayStatus({ group, live }: { group: RelayGroup; live: boolean }) {
@@ -70,14 +77,13 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
     <div className="mt-3 rounded-lg border border-slate-700/80 bg-slate-900/60 p-3">
       <div className="flex flex-wrap items-center gap-2">
         {PROGRAM_FILES.map((f) => (
-          <a
-            key={f}
-            href={`/downloads/relay-gateway/${f}`}
-            download
+          <button
+            key={f.name}
+            onClick={() => downloadText(f.name, f.text)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-700"
           >
-            <Download className="h-3.5 w-3.5" /> {f}
-          </a>
+            <Download className="h-3.5 w-3.5" /> {f.name}
+          </button>
         ))}
         <button
           onClick={issueKey}
