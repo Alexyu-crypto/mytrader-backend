@@ -67,12 +67,15 @@ def load_config():
         sys.exit("gateway_config.json not found. Download it from the Relay Test group page.")
     with open(CONFIG_PATH, encoding="utf-8") as f:
         cfg = json.load(f)
-    missing = [a["account_name"] for a in mt5_entries(cfg) if not a.get("password")]
-    if missing:
-        sys.exit("Fill in the password in gateway_config.json for: " + ", ".join(missing))
-    no_server = [a["account_name"] for a in mt5_entries(cfg) if not (a.get("server") or "").strip()]
-    if no_server:
-        sys.exit("Fill in the server (e.g. FxPro-MT5 Demo) in gateway_config.json for: " + ", ".join(no_server))
+    ready = []
+    for a in mt5_entries(cfg):
+        if not a.get("password"):
+            log(f"MT5 {a['account_name']} skipped: fill in its password in gateway_config.json.")
+        elif not (a.get("server") or "").strip():
+            log(f"MT5 {a['account_name']} skipped: fill in its server (e.g. FxPro-MT5 Demo) in gateway_config.json.")
+        else:
+            ready.append(a)
+    cfg["mt5_ready"] = ready
     return cfg
 
 
@@ -216,7 +219,8 @@ class Gateway:
     def __init__(self, cfg):
         self.platform = Platform(cfg)
         self.cfg = cfg
-        self.accounts = {a["account_name"]: Account(cfg, a) for a in mt5_entries(cfg)}
+        self.accounts = {a["account_name"]: Account(cfg, a) for a in cfg["mt5_ready"]}
+        self.mt4 = None
         self.members = []
         self.lock = threading.Lock()
         self.wake = threading.Event()
@@ -237,6 +241,7 @@ class Gateway:
         status = {
             "version": VERSION,
             "accounts": {n: {"connected": a.connected, "error": a.error} for n, a in self.accounts.items()},
+            "mt4": self.mt4.summary() if self.mt4 else None,
         }
         res = self.platform.rpc("relay_gateway_heartbeat", {"p_status": status})
         with self.lock:
@@ -340,10 +345,11 @@ class Gateway:
         except ImportError as e:
             log(f"MT4 direct is off: {e}. Put mt4_direct.py next to relay_gateway.py and use an SDK with MT4WebClient.")
             return
-        MT4Manager(self.platform, CONFIG_PATH, self.cfg.get("license_key") or "", log).start()
+        self.mt4 = MT4Manager(self.platform, CONFIG_PATH, self.cfg.get("license_key") or "", log)
+        self.mt4.start()
 
     def run(self):
-        log(f"Relay Gateway {VERSION} starting")
+        log(f"Relay Gateway {VERSION} starting: MT5 (wss) {len(self.accounts)} account(s) + MT4 (direct) from the page, no terminals")
         try:
             log(f"SDK login options: {inspect.signature(MT5WebClient.login)}")
         except (TypeError, ValueError):

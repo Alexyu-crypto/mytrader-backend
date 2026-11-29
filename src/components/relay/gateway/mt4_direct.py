@@ -235,6 +235,10 @@ class MT4Manager:
         self.pool = ThreadPoolExecutor(max_workers=16)
         self.stop = threading.Event()
 
+    def summary(self):
+        sessions = list(self.sessions.values())
+        return {"accounts": len(sessions), "connected": sum(1 for s in sessions if s.connected)}
+
     def start(self):
         self.log(f"MT4 direct ready. SDK MT4 methods: {', '.join(sdk_methods())}")
         threading.Thread(target=self.loop, daemon=True).start()
