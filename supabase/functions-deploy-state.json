@@ -20,6 +20,10 @@
     "terminal-installer": {
       "hasChanged": false,
       "hash": "a267f8d0e506623f6b4ceb7cc4b128b01e340fc4367207cd36995c201ca55bdc"
+    },
+    "broker-wss-finder": {
+      "hasChanged": false,
+      "hash": "a09cbb282730fd70345a0fef480454b9452d5a0d2e22cfcdd402b6cdc019cb18"
     }
   }
 }

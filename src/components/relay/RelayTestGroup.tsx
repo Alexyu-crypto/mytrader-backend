@@ -8,6 +8,7 @@ import { RelayMembers } from '@/components/relay/RelayMembers';
 import { RelayDataSource } from '@/components/relay/RelayDataSource';
 import { RelayLog } from '@/components/relay/RelayLog';
 import { RelayMt4Direct } from '@/components/relay/RelayMt4Direct';
+import { BrokerWssFinder } from '@/components/relay/BrokerWssFinder';
 
 type GatewayTab = 'mt5' | 'mt4';
 const TABS: { key: GatewayTab; label: string }[] = [
@@ -93,6 +94,7 @@ export function RelayTestGroup({ canEdit, accounts, liveLinked }: { canEdit: boo
 
       {open && (
         <div className="space-y-5 border-t border-amber-500/20 px-5 py-5">
+          {canEdit && <BrokerWssFinder />}
           <div role="tablist" className="flex gap-1 border-b border-slate-700">
             {TABS.map((t) => (
               <button

@@ -12,3 +12,6 @@ verify_jwt = false
 
 [functions.metaapi]
 verify_jwt = false
+
+[functions.broker-wss-finder]
+verify_jwt = true
