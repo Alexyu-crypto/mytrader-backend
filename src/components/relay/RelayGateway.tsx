@@ -5,9 +5,11 @@ import { timeAgo } from '@/lib/format';
 import type { RelayGroup, RelayMember } from '@/lib/relay';
 import gatewayScript from './gateway/relay_gateway.py?raw';
 import gatewayBat from './gateway/start_gateway.bat?raw';
+import mt4Script from './gateway/mt4_direct.py?raw';
 
 const PROGRAM_FILES = [
   { name: 'relay_gateway.py', text: gatewayScript },
+  { name: 'mt4_direct.py', text: mt4Script },
   { name: 'start_gateway.bat', text: gatewayBat.replace(/\r?\n/g, '\r\n') },
 ];
 
@@ -81,7 +83,9 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
       gateway_key: data,
       web_terminal_url: 'wss://web.metatrader.app/terminal',
       page_url: '',
-      accounts,
+      license_key: '',
+      mt5: accounts,
+      mt4: [],
     };
     downloadText('gateway_config.json', JSON.stringify(config, null, 2));
     setMissing(credErr ? names : accounts.filter((a) => !a.password).map((a) => a.account_name));
@@ -112,7 +116,7 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
       </div>
       {issued && missing.length === 0 && (
         <p className="mt-2 text-xs text-emerald-300">
-          gateway_config.json downloaded with passwords filled in. Keep it private. 已下載，密碼已自動填好，唔好俾人。
+          gateway_config.json downloaded with passwords filled in. MT4 accounts are added to it by the Gateway itself. Keep it private. 已下載，密碼已自動填好；MT4 戶口會由 Gateway 自動寫入。唔好俾人。
         </p>
       )}
       {issued && missing.length > 0 && (

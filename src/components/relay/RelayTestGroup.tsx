@@ -7,6 +7,13 @@ import { RelayGatewaySetup, RelayGatewayStatus } from '@/components/relay/RelayG
 import { RelayMembers } from '@/components/relay/RelayMembers';
 import { RelayDataSource } from '@/components/relay/RelayDataSource';
 import { RelayLog } from '@/components/relay/RelayLog';
+import { RelayMt4Direct } from '@/components/relay/RelayMt4Direct';
+
+type GatewayTab = 'mt5' | 'mt4';
+const TABS: { key: GatewayTab; label: string }[] = [
+  { key: 'mt5', label: 'MT5 - WSS' },
+  { key: 'mt4', label: 'MT4 - 直連' },
+];
 
 interface RelayData {
   group: RelayGroup;
@@ -21,6 +28,7 @@ export function RelayTestGroup({ canEdit, accounts, liveLinked }: { canEdit: boo
   const [state, setState] = useState<'loading' | 'ready' | 'error' | 'none'>('loading');
   const [open, setOpen] = useState(true);
   const [engineError, setEngineError] = useState('');
+  const [tab, setTab] = useState<GatewayTab>('mt5');
 
   const load = useCallback(async () => {
     const res = await loadRelayGroup(RELAY_TEST_GROUP);
@@ -34,7 +42,7 @@ export function RelayTestGroup({ canEdit, accounts, liveLinked }: { canEdit: boo
     load();
   }, [load]);
 
-  const polling = open && data?.group.engine === 'cloud_relay';
+  const polling = open && (data?.group.engine === 'cloud_relay' || tab === 'mt4');
   useEffect(() => {
     if (!polling) return;
     const id = window.setInterval(load, 3000);
@@ -85,6 +93,32 @@ export function RelayTestGroup({ canEdit, accounts, liveLinked }: { canEdit: boo
 
       {open && (
         <div className="space-y-5 border-t border-amber-500/20 px-5 py-5">
+          <div role="tablist" className="flex gap-1 border-b border-slate-700">
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                role="tab"
+                aria-selected={tab === t.key}
+                onClick={() => setTab(t.key)}
+                className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold transition-colors ${
+                  tab === t.key ? 'border-amber-500 text-amber-300' : 'border-transparent text-slate-400 hover:text-white'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'mt4' && (
+            <>
+              <RelayGatewayStatus group={group} live={gatewayLive(group.gateway_seen_at)} />
+              {canEdit && <RelayGatewaySetup group={group} members={data.members} onChanged={load} />}
+              <RelayMt4Direct group={group} canEdit={canEdit} />
+            </>
+          )}
+
+          {tab === 'mt5' && (
+          <>
           <div>
             <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-400">Engine 引擎</p>
             <div className="inline-flex overflow-hidden rounded-lg border border-slate-700">
@@ -119,6 +153,8 @@ export function RelayTestGroup({ canEdit, accounts, liveLinked }: { canEdit: boo
           <RelayMembers canEdit={canEdit} members={data.members} sizes={data.sizes} accounts={accounts} liveLinked={liveLinked} onChanged={load} />
           <RelayDataSource canEdit={canEdit} group={group} live={live} jobs={data.jobs} onChanged={load} />
           <RelayLog rows={data.log} />
+          </>
+          )}
         </div>
       )}
     </section>

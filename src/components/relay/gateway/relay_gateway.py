@@ -2,7 +2,8 @@
 
 Logs in to the master and follower MT5 accounts through the MTsocketAPI SDK (no MetaTrader
 terminal, no EA), reports "connected" to the platform and copies new master positions to the
-followers. Put this file, start_gateway.bat and gateway_config.json in the SDK folder
+followers. The MT4 accounts on the page's "MT4 - 直連" tab run from mt4_direct.py in the same
+program. Put this file, mt4_direct.py, start_gateway.bat and gateway_config.json in the SDK folder
 bindings\\python (next to example_mt5.py) and run start_gateway.bat.
 """
 
@@ -19,12 +20,13 @@ from datetime import datetime, timedelta, timezone
 
 from mtsocketapi import MT5WebClient, MT5WebClientOptions, Side
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 DEFAULT_WEB_TERMINAL = "wss://web.metatrader.app/terminal"
 HEARTBEAT_SECONDS = 5
 RECONNECT_SECONDS = 10
 MAX_POSITION_AGE_SECONDS = 120
 HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG_PATH = os.path.join(HERE, "gateway_config.json")
 
 
 def utc_now():
@@ -56,16 +58,19 @@ def login_params(client):
         return {"page_url"}
 
 
+def mt5_entries(cfg):
+    return cfg.get("mt5") or cfg.get("accounts") or []
+
+
 def load_config():
-    path = os.path.join(HERE, "gateway_config.json")
-    if not os.path.exists(path):
+    if not os.path.exists(CONFIG_PATH):
         sys.exit("gateway_config.json not found. Download it from the Relay Test group page.")
-    with open(path, encoding="utf-8") as f:
+    with open(CONFIG_PATH, encoding="utf-8") as f:
         cfg = json.load(f)
-    missing = [a["account_name"] for a in cfg.get("accounts", []) if not a.get("password")]
+    missing = [a["account_name"] for a in mt5_entries(cfg) if not a.get("password")]
     if missing:
         sys.exit("Fill in the password in gateway_config.json for: " + ", ".join(missing))
-    no_server = [a["account_name"] for a in cfg.get("accounts", []) if not (a.get("server") or "").strip()]
+    no_server = [a["account_name"] for a in mt5_entries(cfg) if not (a.get("server") or "").strip()]
     if no_server:
         sys.exit("Fill in the server (e.g. FxPro-MT5 Demo) in gateway_config.json for: " + ", ".join(no_server))
     return cfg
@@ -211,7 +216,7 @@ class Gateway:
     def __init__(self, cfg):
         self.platform = Platform(cfg)
         self.cfg = cfg
-        self.accounts = {a["account_name"]: Account(cfg, a) for a in cfg["accounts"]}
+        self.accounts = {a["account_name"]: Account(cfg, a) for a in mt5_entries(cfg)}
         self.members = []
         self.lock = threading.Lock()
         self.wake = threading.Event()
@@ -329,6 +334,14 @@ class Gateway:
             except Exception as e:
                 log(f"MASTER CLOSE #{master_id} -> {name} close #{ticket} ERROR: {e}")
 
+    def start_mt4(self):
+        try:
+            from mt4_direct import MT4Manager
+        except ImportError as e:
+            log(f"MT4 direct is off: {e}. Put mt4_direct.py next to relay_gateway.py and use an SDK with MT4WebClient.")
+            return
+        MT4Manager(self.platform, CONFIG_PATH, self.cfg.get("license_key") or "", log).start()
+
     def run(self):
         log(f"Relay Gateway {VERSION} starting")
         try:
@@ -337,9 +350,13 @@ class Gateway:
             pass
         res = self.heartbeat()
         log(f"Platform OK: group '{res.get('group')}', engine {res.get('engine')}")
+        self.start_mt4()
         master_m = self.master_member()
         if master_m is None or master_m["account_name"] not in self.accounts:
-            sys.exit("The master account of the group is missing from gateway_config.json.")
+            log("No MT5 master in gateway_config.json: MT5 copying is off, MT4 direct keeps running.")
+            threading.Thread(target=self.heartbeat_loop, daemon=True).start()
+            self.stop.wait()
+            return
         master = self.accounts[master_m["account_name"]]
         for acc in self.accounts.values():
             acc.connect(self.wake)
