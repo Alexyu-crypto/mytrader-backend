@@ -6,6 +6,7 @@ followers. Put this file, start_gateway.bat and gateway_config.json in the SDK f
 bindings\\python (next to example_mt5.py) and run start_gateway.bat.
 """
 
+import inspect
 import json
 import os
 import queue
@@ -18,7 +19,8 @@ from datetime import datetime, timedelta, timezone
 
 from mtsocketapi import MT5WebClient, MT5WebClientOptions, Side
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+DEFAULT_WEB_TERMINAL = "wss://web.metatrader.app/terminal"
 HEARTBEAT_SECONDS = 5
 RECONNECT_SECONDS = 10
 MAX_POSITION_AGE_SECONDS = 120
@@ -47,6 +49,13 @@ def pick(obj, *names):
     return None
 
 
+def login_params(client):
+    try:
+        return set(inspect.signature(client.login).parameters)
+    except (TypeError, ValueError):
+        return {"page_url"}
+
+
 def load_config():
     path = os.path.join(HERE, "gateway_config.json")
     if not os.path.exists(path):
@@ -56,6 +65,9 @@ def load_config():
     missing = [a["account_name"] for a in cfg.get("accounts", []) if not a.get("password")]
     if missing:
         sys.exit("Fill in the password in gateway_config.json for: " + ", ".join(missing))
+    no_server = [a["account_name"] for a in cfg.get("accounts", []) if not (a.get("server") or "").strip()]
+    if no_server:
+        sys.exit("Fill in the server (e.g. FxPro-MT5 Demo) in gateway_config.json for: " + ", ".join(no_server))
     return cfg
 
 
@@ -87,7 +99,8 @@ class Account:
         self.name = entry["account_name"]
         self.login = int(entry["login"])
         self.password = entry["password"]
-        self.url = cfg.get("web_terminal_url") or "wss://web.metatrader.app/terminal"
+        self.server = (entry.get("server") or "").strip()
+        self.url = (entry.get("web_terminal_url") or cfg.get("web_terminal_url") or DEFAULT_WEB_TERMINAL).strip()
         self.page_url = cfg.get("page_url") or ""
         self.client = None
         self.offset = 0
@@ -115,17 +128,31 @@ class Account:
             self.client.on_disconnected = lambda info: log(f"{self.name} disconnected: {info}")
             self.client.on_warning = lambda text: log(f"{self.name} warning: {text}")
             self.client.connect()
-            self.client.login(self.login, self.password, page_url=self.page_url)
+            self.client.login(self.login, self.password, **self.login_extras())
             acc = self.client.account_info()
             self.offset = int(pick(acc, "server_offset") or 0)
             self.symbols = {s.name: s for s in self.client.load_symbols()}
             self.error = ""
-            log(f"{self.name} logged in. Balance {pick(acc, 'balance')} {pick(acc, 'currency')}, {len(self.symbols)} symbols")
+            log(f"{self.name} logged in to {self.server or self.url}. Balance {pick(acc, 'balance')} {pick(acc, 'currency')}, {len(self.symbols)} symbols")
             return True
         except Exception as e:
             self.error = str(e)[:200]
-            log(f"{self.name} login failed: {self.error}")
+            log(f"{self.name} login failed ({self.server or '-'} via {self.url}): {self.error}")
+            if self.url == DEFAULT_WEB_TERMINAL and self.server and not self.server.startswith("MetaQuotes"):
+                log("  Hint: put your broker's MT5 web terminal address (wss://...) in web_terminal_url for this account.")
             return False
+
+    def login_extras(self):
+        params = login_params(self.client)
+        extras = {}
+        if "page_url" in params:
+            extras["page_url"] = self.page_url
+        if self.server:
+            for name in ("server", "server_name", "broker_server"):
+                if name in params:
+                    extras[name] = self.server
+                    break
+        return extras
 
     def ensure_subscribed(self, symbol_name):
         if symbol_name in self.subscribed or symbol_name not in self.symbols:
@@ -304,6 +331,10 @@ class Gateway:
 
     def run(self):
         log(f"Relay Gateway {VERSION} starting")
+        try:
+            log(f"SDK login options: {inspect.signature(MT5WebClient.login)}")
+        except (TypeError, ValueError):
+            pass
         res = self.heartbeat()
         log(f"Platform OK: group '{res.get('group')}', engine {res.get('engine')}")
         master_m = self.master_member()

@@ -57,9 +57,17 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
     const { data, error: err } = await supabase.rpc('relay_gateway_rotate_key', { p_group_id: group.id });
     setBusy(false);
     if (err || typeof data !== 'string') return setError('Could not create the key. 未能產生鑰匙。');
-    const accounts = members
-      .filter((m) => m.account_name)
-      .map((m) => ({ account_name: m.account_name, role: m.role, login: Number(m.account_name!.match(/\d{5,}/)?.[0] ?? 0), password: '' }));
+    const names = members.map((m) => m.account_name).filter((n): n is string => !!n);
+    const { data: rows } = await supabase.from('accounts').select('account_name, broker_server').in('account_name', names);
+    const serverOf = new Map((rows ?? []).map((r) => [r.account_name as string, (r.broker_server as string | null) ?? '']));
+    const accounts = names.map((name) => ({
+      account_name: name,
+      role: members.find((m) => m.account_name === name)!.role,
+      login: Number(name.match(/\d{5,}/)?.[0] ?? 0),
+      server: serverOf.get(name) ?? '',
+      password: '',
+      web_terminal_url: '',
+    }));
     const config = {
       supabase_url: supabaseUrl,
       anon_key: supabaseAnonKey,
