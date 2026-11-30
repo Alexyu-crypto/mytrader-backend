@@ -23,6 +23,12 @@ const BATCH = 10;
 const PARALLEL = 3;
 const WS_TIMEOUT_MS = 6000;
 
+interface TerminalServer {
+  server: string;
+  type: string;
+  groups: string[];
+}
+
 interface BrokerRow {
   name: string;
   domain: string;
@@ -30,7 +36,7 @@ interface BrokerRow {
   found_url: string;
   wss_url: string;
   terminal_company: string | null;
-  terminal_servers: string[] | null;
+  terminal_servers: TerminalServer[] | null;
   test_ok: boolean | null;
   test_note: string;
   tested_at: string | null;
@@ -42,7 +48,7 @@ interface ScanResult {
   found_url: string;
   wss_url: string;
   terminal_company?: string;
-  terminal_servers?: string[];
+  terminal_servers?: TerminalServer[];
 }
 
 function domainOf(name: string) {
@@ -257,8 +263,11 @@ export function BrokerWssFinder() {
                           </span>
                         )}
                         {r?.terminal_servers && r.terminal_servers.length > 0 && (
-                          <span className="mt-0.5 block max-w-[220px] text-[11px] text-slate-400">
-                            Server: {r.terminal_servers.join(', ')}
+                          <span className="mt-0.5 block max-w-[240px] text-[11px] text-slate-400">
+                            Server: {r.terminal_servers.map((s) => s.server).join(', ')}
+                            {r.terminal_servers.some((s) => s.groups.length > 0) && (
+                              <span className="text-slate-500"> · groups 已讀</span>
+                            )}
                           </span>
                         )}
                       </td>

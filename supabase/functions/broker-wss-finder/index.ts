@@ -68,9 +68,15 @@ function extractTerminalParams(html: string): Record<string, unknown> | null {
   return null;
 }
 
+interface TerminalServer {
+  server: string;
+  type: string;
+  groups: string[];
+}
+
 interface TerminalInfo {
   terminal_company: string;
-  terminal_servers: string[];
+  terminal_servers: TerminalServer[];
 }
 
 function terminalInfo(html: string): TerminalInfo | null {
@@ -78,18 +84,28 @@ function terminalInfo(html: string): TerminalInfo | null {
   if (!params) return null;
   const broker = params.broker && typeof params.broker === "object" ? (params.broker as Record<string, unknown>) : null;
   const company = typeof broker?.name === "string" ? broker.name : "";
-  const servers = new Set<string>();
-  if (typeof params.trade_server_demo === "string") servers.add(params.trade_server_demo);
-  if (typeof params.trade_server_real === "string") servers.add(params.trade_server_real);
+  const servers: TerminalServer[] = [];
+  const seen = new Set<string>();
+  const push = (server: unknown, type: string, groups: unknown) => {
+    if (typeof server !== "string" || !server || seen.has(server)) return;
+    seen.add(server);
+    servers.push({
+      server,
+      type,
+      groups: Array.isArray(groups) ? groups.filter((g): g is string => typeof g === "string").slice(0, 20) : [],
+    });
+  };
+  if (typeof params.trade_server_demo === "string") push(params.trade_server_demo, "demo", null);
+  if (typeof params.trade_server_real === "string") push(params.trade_server_real, "real", null);
   if (Array.isArray(params.servers)) {
     for (const s of params.servers) {
-      if (s && typeof s === "object" && typeof (s as Record<string, unknown>).server === "string") {
-        servers.add((s as Record<string, unknown>).server as string);
+      if (s && typeof s === "object") {
+        const e = s as Record<string, unknown>;
+        push(e.server, typeof e.type === "string" ? e.type : "", e.groups);
       }
     }
   }
-  if (!company && servers.size === 0) return null;
-  return { terminal_company: company, terminal_servers: [...servers].slice(0, 10) };
+  return { terminal_company: company, terminal_servers: servers.slice(0, 12) };
 }
 
 interface ProbeResult {
@@ -122,18 +138,17 @@ async function probe(url: string): Promise<ProbeResult> {
 async function findDomain(domain: string) {
   const urls = PATTERNS.map((p) => `https://${p}.${domain}.com`);
   const probes = await Promise.all(urls.map(probe));
-  // Prefer a page that carries __terminal_params (official MetaQuotes web terminal);
-  // fall back to any 200/403 host as before.
-  const withParams = probes.findIndex((p) => p.info !== null);
-  const index = withParams >= 0 ? withParams : probes.findIndex((p) => p.code === 200 || p.code === 403);
-  if (index < 0) return { domain, found_url: "", wss_url: "", terminal_company: "", terminal_servers: [] as string[] };
+  // Strict: a hit requires window.__terminal_params (official MetaQuotes web terminal).
+  // No more guessing from page text or 403s.
+  const index = probes.findIndex((p) => p.info !== null);
+  if (index < 0) return { domain, found_url: "", wss_url: "", terminal_company: "", terminal_servers: [] as TerminalServer[] };
   const host = new URL(urls[index]).host;
   return {
     domain,
     found_url: urls[index],
     wss_url: `wss://${host}/terminal`,
-    terminal_company: probes[index].info?.terminal_company ?? "",
-    terminal_servers: probes[index].info?.terminal_servers ?? [],
+    terminal_company: probes[index].info!.terminal_company,
+    terminal_servers: probes[index].info!.terminal_servers,
   };
 }
 
