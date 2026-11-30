@@ -71,17 +71,16 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
       .select('account_id, password')
       .in('account_id', [...idOf.values()]);
     const passwordOf = new Map((creds ?? []).map((c) => [c.account_id as string, (c.password as string | null) ?? '']));
-    const { data: wssRows } = await supabase.from('relay_broker_wss').select('name, wss_url, terminal_servers').in('status', ['ok', 'server-list', '403']);
+    const { data: wssRows } = await supabase.from('relay_broker_wss').select('name, wss_url, terminal_servers').eq('status', 'ok');
     const norm = (s: string) => s.toLowerCase().replace(/\.com$/, '').replace(/[^a-z0-9]/g, '');
-    type WssRow = { name: string; wss_url: string; terminal_servers: { server: string; type: string }[] | null };
+    type WssRow = { name: string; wss_url: string; terminal_servers: { server: string; type: string }[] | string[] | null };
     const wssRowsTyped = (wssRows ?? []) as WssRow[];
     const wssOf = new Map(wssRowsTyped.map((r) => [norm(r.name), r]));
     const wssFor = (broker: string) => wssOf.get(norm(broker)) ?? wssOf.get(norm(broker.split(/[\s-]/)[0] ?? '')) ?? null;
     const accounts = names.map((name) => {
       const wss = wssFor(brokerOf.get(name) ?? '');
-      // Layer-2 scan gives the real demo/real server names; layer-1 shell pages give
-      // the broker's own server list (type mt5/mt4). Older saved rows hold plain
-      // server-name strings. Prefer demo, then mt5, then first.
+      // Manual entries store the real server name typed by the operator; prefer a
+      // demo-tagged entry, then the first one.
       const list = (wss?.terminal_servers ?? [])
         .map((s) => (typeof s === 'string' ? { server: s, type: '' } : { server: s.server, type: s.type ?? '' }))
         .filter((s) => !!s.server);
@@ -150,7 +149,7 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
       )}
       {issued && noWss.length > 0 && (
         <p className="mt-2 text-xs text-amber-300">
-          No broker WSS found for {noWss.join(', ')} — they will use the shared web_terminal_url. Run Broker WSS Finder or run the Broker WSS Finder first. 呢啲戶口未配到所屬券商嘅 WSS，會用返共用嗰個地址；可以喺上面 Broker WSS Finder 撳掃描再重新產生設定檔。
+          No broker WSS found for {noWss.join(', ')} — they will use the shared web_terminal_url. Add the broker in Broker WSS Finder first, then generate the config again. 呢啲戶口未配到所屬券商嘅 WSS，會用返共用嗰個地址；請先喺上面 Broker WSS Finder 加入該券商，再重新產生設定檔。
         </p>
       )}
       {error && <p className="mt-2 text-xs text-red-400">{error}</p>}

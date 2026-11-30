@@ -1,27 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, Globe2, Loader2, Pencil, Radar, Wifi } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useConfirm } from '@/hooks/useConfirm';
+import { Download, Loader2, Pencil, Plus, Wifi } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { timeAgo } from '@/lib/format';
+import { useConfirm } from '@/hooks/useConfirm';
 
-const BROKERS = [
-  '4XC', 'ACCUINDEX', 'ActivTrades', 'ACY SECURITIES', 'ADROFX', 'ADSS', 'AETOS', 'AFTERPRIME', 'AIMS', 'AIPRIME', 'ALB PRIME',
-  'ALPARI', 'AMANA', 'APX PRIME', 'ATFXG', 'ATG', 'ATHENS', 'AXI', 'BITGET', 'BLAZE MARKETS', 'BRILLANTCAPITAL', 'CAMARKETS',
-  'CAPITALXTEND', 'CBCX', 'CFH', 'CFI', 'CIDT', 'COINEXX', 'DAMAN', 'DBG MARKETS', 'DCFX', 'DecodeFX', 'DERIV', 'DOLPHIN',
-  'DUKASCOPY', 'DUPOIN', 'EIGHTCAP', 'EMPERIO', 'ERRANTE', 'EXCLUSIVE MARKETS', 'EXNESS', 'FBS', 'FINALTO', 'FOCUS MARKETS',
-  'FOREX.COM', 'FUSION MARKETS', 'FXCC', 'FXCL', 'FXCM', 'FXPIG', 'FxPro', 'FXVIEW', 'GBE', 'GLOBAL PRIME', 'Grand Capital', 'GTC',
-  'IC MARKETS', 'IG', 'Infinox', 'INFINQX', 'INTERSTELLAR', 'JDR', 'JUNO', 'JUSTMARKETS', 'KAMA', 'KEY TO MARKETS', 'KVB',
-  'LIBERTEX', 'LITE FINANCE', 'LMAX', 'MagicCompass', 'MARKETSVOX', 'MH MARKETS', 'MILLANCE', 'NAG', 'NCM', 'NOOR', 'NordFX',
-  'ONEXAR', 'OQTIMA', 'ORBEX', 'OX SECURITIES', 'PEPPERSTONE', 'PLUS500', 'PRIMEXBT', 'PROSPERITY BULLION', 'RANNFOREX',
-  'RICH SMART', 'ROBOFOREX', 'ROCK WEST', 'SCOPEMARKETS', 'SIGMA', 'SINO SOUND', 'SOUTHWEST', 'SPREADEX', 'STRATHOS',
-  'SWITCH MARKETS', 'TAUREX', 'TENTRADE', 'TICKMILL', 'TITANFX', 'TOMO TRADER', 'TOPFX', 'TPFX', 'TRADE NATION', 'TRADE.COM',
-  'TRADERSWAY', 'TRIO MARKETS', 'TRUSTCAPITAL', 'TVM Global', 'UPWAY', 'VALUTRADES', 'VATEE', 'WCG', 'WE TRADE', 'XBTFX',
-  'XTREND SPEED', 'ZENFINEX', 'ZFX', 'TMGM', 'WINDSOR', 'XM GLOBAL', 'FXTM', 'EBC', 'EASYMARKETS', 'NEEX', 'OANDA', 'ONE ROYAL',
-  'HANTEC MARKETS', 'CWG MARKETS', 'MARKETS4YOU', 'INGOT', 'MYFX MARKETS', 'TRADERS TRUST', 'FXPRIMUS', 'YADIX', 'GODO', 'HF MARKETS',
-];
-
-const BATCH = 10;
-const PARALLEL = 3;
 const WS_TIMEOUT_MS = 6000;
+const MAX_NAME = 60;
 
 interface TerminalServer {
   server: string;
@@ -32,7 +17,8 @@ interface TerminalServer {
 interface BrokerRow {
   name: string;
   domain: string;
-  status: 'ok' | 'server-list' | '403' | 'no';
+  status: 'ok' | 'no';
+  source: 'manual' | 'scan';
   found_url: string;
   wss_url: string;
   terminal_company: string | null;
@@ -43,22 +29,12 @@ interface BrokerRow {
   checked_at: string;
 }
 
-interface ScanResult {
-  domain: string;
-  found_url: string;
-  wss_url: string;
-  status?: 'ok' | 'server-list' | '403' | 'no';
-  terminal_company?: string;
-  terminal_servers?: TerminalServer[];
-}
-
 function domainOf(name: string) {
   return name.toLowerCase().replace(/\.com$/, '').replace(/[^a-z0-9]/g, '');
 }
 
-// Rows saved by the previous scan version hold plain server-name strings; the
-// current one holds {server, type, groups}. Normalise both so rendering never
-// crashes on old data.
+// Rows saved by the previous scan version hold plain server-name strings; manual
+// entries hold {server, type}. Normalise both so rendering never crashes.
 function serverList(raw: (TerminalServer | string)[] | null): TerminalServer[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -107,21 +83,23 @@ function testSocket(url: string): Promise<{ ok: boolean; note: string }> {
   });
 }
 
+const EMPTY_FORM = { name: '', server: '', wss_url: '' };
+
 export function BrokerWssFinder() {
+  const confirm = useConfirm();
   const [rows, setRows] = useState<Map<string, BrokerRow>>(new Map());
   const [loadError, setLoadError] = useState(false);
-  const [scanning, setScanning] = useState(false);
-  const [done, setDone] = useState(0);
-  const [scanError, setScanError] = useState('');
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<Set<string>>(new Set());
-  const [onlyOk, setOnlyOk] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
 
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from('relay_broker_wss')
-      .select('name, domain, status, found_url, wss_url, terminal_company, terminal_servers, test_ok, test_note, tested_at, checked_at');
+      .select('name, domain, status, source, found_url, wss_url, terminal_company, terminal_servers, test_ok, test_note, tested_at, checked_at');
     if (error) return setLoadError(true);
     setLoadError(false);
     setRows(new Map((data as BrokerRow[]).map((r) => [r.name, r])));
@@ -131,56 +109,45 @@ export function BrokerWssFinder() {
     load();
   }, [load]);
 
-  const scanBatch = async (names: string[]) => {
-    const { data, error } = await supabase.functions.invoke('broker-wss-finder', { body: { domains: names.map(domainOf) } });
-    const results: ScanResult[] | null = !error && Array.isArray(data?.results) ? data.results : null;
-    if (!results) throw new Error('scan');
+  const saveManual = async () => {
+    const name = form.name.trim();
+    const server = form.server.trim();
+    const wss_url = form.wss_url.trim().replace(/^http/, 'ws').replace(/\/$/, '');
+    setFormError('');
+    if (!name || name.length > MAX_NAME) return setFormError('Please enter a broker name. 請填券商名。');
+    if (!/^wss:\/\/.+/.test(wss_url)) return setFormError('The WSS URL must start with wss:// WSS 地址要以 wss:// 開頭。');
     const now = new Date().toISOString();
-    const saved = names.map((name, i) => {
-      const r = results[i];
-      return {
-        name,
-        domain: domainOf(name),
-        status: (r?.status ?? (r?.wss_url ? 'ok' : 'no')) as BrokerRow['status'],
-        found_url: r?.found_url ?? '',
-        wss_url: r?.wss_url ?? '',
-        terminal_company: r?.terminal_company || null,
-        terminal_servers: r?.terminal_servers?.length ? r.terminal_servers : null,
-        checked_at: now,
-      };
-    });
-    const { error: saveErr } = await supabase.from('relay_broker_wss').upsert(saved, { onConflict: 'name' });
-    if (saveErr) throw new Error('save');
-    setRows((prev) => {
-      const next = new Map(prev);
-      for (const s of saved) next.set(s.name, { test_ok: null, test_note: '', tested_at: null, ...prev.get(s.name), ...s });
-      return next;
-    });
-    setDone((d) => d + names.length);
+    const row: Partial<BrokerRow> & { name: string } = {
+      name,
+      domain: domainOf(name),
+      status: 'ok',
+      source: 'manual',
+      found_url: wss_url,
+      wss_url,
+      terminal_company: name,
+      terminal_servers: server ? [{ server, type: '', groups: [] }] : null,
+      checked_at: now,
+      test_ok: null,
+      test_note: '',
+      tested_at: null,
+    };
+    setSaving(true);
+    const { error } = await supabase.from('relay_broker_wss').upsert(row, { onConflict: 'name' });
+    setSaving(false);
+    if (error) return setFormError('Could not save. Please try again. 儲存唔到，請再試。');
+    setRows((prev) => new Map(prev).set(name, row as BrokerRow));
+    setForm(EMPTY_FORM);
   };
 
-  const scanAll = async () => {
-    setScanning(true);
-    setScanError('');
-    setDone(0);
-    const batches: string[][] = [];
-    for (let i = 0; i < BROKERS.length; i += BATCH) batches.push(BROKERS.slice(i, i + BATCH));
-    let failed = 0;
-    let next = 0;
-    const worker = async () => {
-      while (next < batches.length) {
-        const batch = batches[next++];
-        try {
-          await scanBatch(batch);
-        } catch {
-          failed += batch.length;
-          setDone((d) => d + batch.length);
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: PARALLEL }, worker));
-    setScanning(false);
-    if (failed) setScanError(`${failed} brokers could not be checked. Press the button again. ${failed} 間券商未查到，請再撳一次。`);
+  const remove = async (name: string) => {
+    if (!(await confirm(`Delete the saved WSS entry for ${name}?\n刪除 ${name} 嘅 WSS 記錄？`))) return;
+    const { error } = await supabase.from('relay_broker_wss').delete().eq('name', name);
+    if (error) return setLoadError(true);
+    setRows((prev) => {
+      const next = new Map(prev);
+      next.delete(name);
+      return next;
+    });
   };
 
   const test = async (row: BrokerRow) => {
@@ -199,161 +166,151 @@ export function BrokerWssFinder() {
   const saveEdit = async (name: string) => {
     const wss_url = editValue.trim().replace(/^http/, 'ws').replace(/\/$/, '');
     setEditing(null);
-    if (!/^wss:\/\//.test(wss_url)) {
-      if (wss_url !== '') return;
-    }
+    if (!/^wss:\/\//.test(wss_url)) return;
     const now = new Date().toISOString();
-    const patch = { status: (wss_url ? 'ok' : 'no') as BrokerRow['status'], wss_url, checked_at: now, test_ok: null, test_note: '', tested_at: null };
-    const { error } = await supabase.from('relay_broker_wss').upsert({ name, domain: domainOf(name), found_url: wss_url, ...patch }, { onConflict: 'name' });
+    const patch = { status: 'ok' as const, wss_url, found_url: wss_url, checked_at: now, test_ok: null, test_note: '', tested_at: null };
+    const { error } = await supabase.from('relay_broker_wss').update(patch).eq('name', name);
     if (error) return setLoadError(true);
-    setRows((prev) => new Map(prev).set(name, { ...prev.get(name), name, domain: domainOf(name), found_url: wss_url, ...patch } as BrokerRow));
+    setRows((prev) => new Map(prev).set(name, { ...prev.get(name)!, ...patch } as BrokerRow));
   };
 
-  const found = useMemo(() => BROKERS.map((n) => rows.get(n)).filter((r): r is BrokerRow => r?.status === 'ok' || r?.status === 'server-list' || r?.status === '403'), [rows]);
-  const okFull = rows.size ? BROKERS.filter((n) => rows.get(n)?.status === 'ok').length : 0;
-  const okList = BROKERS.filter((n) => rows.get(n)?.status === 'server-list').length;
-  const blocked = BROKERS.filter((n) => rows.get(n)?.status === '403').length;
-  const checked = BROKERS.filter((n) => rows.has(n)).length;
-  const visible = BROKERS.filter((n) => !onlyOk || ['ok', 'server-list', '403'].includes(rows.get(n)?.status ?? ''));
+  const all = [...rows.values()].filter((r) => r.wss_url);
 
   const exportConfig = () =>
-    downloadJson('gateway_config.json', { brokers: found.map((r) => ({ name: r.name, web_terminal_url: r.wss_url })) });
+    downloadJson('gateway_config.json', {
+      brokers: all.map((r) => {
+        const servers = serverList(r.terminal_servers);
+        return { name: r.name, web_terminal_url: r.wss_url, server: servers[0]?.server ?? '' };
+      }),
+    });
+
+  const input =
+    'w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition-colors focus:border-sky-500';
 
   return (
     <div className="rounded-lg border border-sky-500/30 bg-sky-500/[0.04] p-4">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30">
-          <Radar className="h-5 w-5" />
+          <Plus className="h-5 w-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="font-semibold text-white">Broker WSS Finder</p>
-          <p className="text-xs text-slate-400">
-            {BROKERS.length} brokers built in · 內置 {BROKERS.length} 間券商 · OK {okFull} + Server List {okList} + 403 {blocked} / {checked} checked 已查
-          </p>
+          <p className="font-semibold text-white">Broker WSS Finder · 手動加入</p>
+          <p className="text-xs text-slate-400">Type the broker details yourself — no scanning. 自己填券商資料，唔會自動掃描。 {all.length} saved 已儲存</p>
         </div>
-        <button
-          onClick={scanAll}
-          disabled={scanning}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-black transition-colors hover:bg-sky-400 disabled:opacity-60"
-        >
-          {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Globe2 className="h-4 w-4" />} 自動搵晒所有券商 WSS
-        </button>
       </div>
 
-      {scanning && (
-        <div className="mt-3">
-          <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-            <div className="h-full rounded-full bg-sky-400 transition-all duration-500" style={{ width: `${(done / BROKERS.length) * 100}%` }} />
-          </div>
-          <p className="mt-1 text-xs text-slate-400">Checking 查緊 {done}/{BROKERS.length}...</p>
-        </div>
-      )}
-      {scanError && <p className="mt-2 text-sm text-amber-300">{scanError}</p>}
-      {loadError && <p className="mt-2 text-sm text-red-400">Could not load saved results. 未能載入已存結果。</p>}
+      {loadError && <p className="mt-2 text-sm text-red-400">Could not load saved entries. 未能載入已存資料。</p>}
 
-      {checked > 0 && (
+      <div className="mt-4 grid gap-3 md:grid-cols-[1fr_1fr_2fr_auto] md:items-start">
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-400">券商名 Broker name</span>
+          <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="FxPro" className={input} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-400">Server 名 Server name</span>
+          <input value={form.server} onChange={(e) => setForm({ ...form, server: e.target.value })} placeholder="FxPro-MT5 Demo" className={input} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-slate-400">WSS URL（成條貼入 Paste the full URL）</span>
+          <input value={form.wss_url} onChange={(e) => setForm({ ...form, wss_url: e.target.value })} placeholder="wss://mt5webtraderdemo.fxpro.com/terminal" className={input} />
+        </label>
+        <button
+          onClick={saveManual}
+          disabled={saving}
+          className="mt-1 inline-flex h-fit items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-black transition-colors hover:bg-sky-400 disabled:opacity-60 md:mt-[26px]"
+        >
+          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />} 儲存
+        </button>
+      </div>
+      {formError && <p className="mt-2 text-sm text-red-400">{formError}</p>}
+
+      {all.length > 0 && (
         <>
-          <label className="mt-4 flex w-fit cursor-pointer items-center gap-2 text-xs text-slate-300">
-            <input type="checkbox" checked={onlyOk} onChange={(e) => setOnlyOk(e.target.checked)} className="accent-sky-500" />
-            Only show OK 只顯示搵到嘅
-          </label>
-          <div className="mt-2 max-h-[420px] overflow-auto rounded-lg border border-slate-700">
+          <div className="mt-4 max-h-[420px] overflow-auto rounded-lg border border-slate-700">
             <table className="w-full min-w-[680px] text-sm">
               <thead className="sticky top-0 bg-slate-900 text-xs uppercase tracking-wide text-slate-400">
                 <tr>
                   <th className="px-3 py-2 text-start font-medium">券商</th>
-                  <th className="px-3 py-2 text-start font-medium">狀態</th>
-                  <th className="px-3 py-2 text-start font-medium">WSS URL</th>
+                  <th className="px-3 py-2 text-start font-medium">來源</th>
+                  <th className="px-3 py-2 text-start font-medium">WSS URL / Server</th>
                   <th className="px-3 py-2 text-start font-medium">測試登入</th>
+                  <th className="px-3 py-2" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {visible.map((name) => {
-                  const r = rows.get(name);
+                {all.map((r) => {
+                  const servers = serverList(r.terminal_servers);
                   return (
-                    <tr key={name} className="transition-colors hover:bg-slate-800/40">
+                    <tr key={r.name} className="transition-colors hover:bg-slate-800/40">
                       <td className="px-3 py-2 text-slate-200">
-                        {name}
-                        <span className="block text-[11px] text-slate-500">{domainOf(name)}.com</span>
-                        {r?.terminal_company && (
-                          <span className="mt-0.5 block text-[11px] text-sky-300/80" title="Read from the broker's official web terminal page 從券商官方 Terminal 頁面讀到">
-                            {r.terminal_company}
-                          </span>
-                        )}
-                        {r?.terminal_servers && serverList(r.terminal_servers).length > 0 && (
-                          <span className="mt-0.5 block max-w-[240px] text-[11px] text-slate-400">
-                            Server: {serverList(r.terminal_servers).map((s) => s.server).join(', ')}
-                            {serverList(r.terminal_servers).some((s) => s.groups.length > 0) && (
-                              <span className="text-slate-500"> · groups 已讀</span>
-                            )}
-                          </span>
+                        {r.name}
+                        {r.terminal_company && r.terminal_company !== r.name && (
+                          <span className="block text-[11px] text-slate-500">{r.terminal_company}</span>
                         )}
                       </td>
                       <td className="px-3 py-2">
-                        {!r ? (
-                          <span className="text-xs text-slate-500">-</span>
-                        ) : r.status === 'ok' ? (
-                          <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-300" title="Found the real MetaQuotes terminal 搵到真 Terminal">OK</span>
-                        ) : r.status === 'server-list' ? (
-                          <span className="rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-xs font-semibold text-sky-300" title="Found the broker's server list on the shell page 外殼頁搵到 Server 清單">OK-SERVER-LIST</span>
-                        ) : r.status === '403' ? (
-                          <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-300" title="Real web trader host that blocks robots — needs browser verification 真 webtrader 網域但擋機械人，需 Browser 驗證">403 - 需 Browser</span>
+                        {r.source === 'manual' ? (
+                          <span className="rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-xs font-semibold text-sky-300">手動</span>
                         ) : (
-                          <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-400">NO</span>
+                          <span className="rounded-full border border-slate-500/40 bg-slate-500/10 px-2 py-0.5 text-xs font-semibold text-slate-300">掃描</span>
                         )}
                       </td>
                       <td className="px-3 py-2">
-                        {editing === name ? (
+                        {editing === r.name ? (
                           <span className="flex items-center gap-1">
                             <input
                               value={editValue}
                               autoFocus
                               onChange={(e) => setEditValue(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') saveEdit(name);
+                                if (e.key === 'Enter') saveEdit(r.name);
                                 if (e.key === 'Escape') setEditing(null);
                               }}
                               placeholder="wss://.../terminal"
                               className="w-56 rounded border border-sky-500/50 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100 outline-none"
                             />
-                            <button onClick={() => saveEdit(name)} className="rounded bg-sky-500 px-2 py-1 text-xs font-medium text-black">Save 儲存</button>
+                            <button onClick={() => saveEdit(r.name)} className="rounded bg-sky-500 px-2 py-1 text-xs font-medium text-black">Save 儲存</button>
                           </span>
                         ) : (
                           <span className="flex items-center gap-1 font-mono text-xs text-slate-300">
-                            {r?.wss_url || '-'}
-                            {r && (
-                              <button
-                                onClick={() => {
-                                  setEditing(name);
-                                  setEditValue(r.wss_url || `wss://${domainOf(name)}.com/terminal`);
-                                }}
-                                title="Fix the address yourself 俾你自己改返正確地址"
-                                className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-700 hover:text-white"
-                              >
-                                <Pencil className="h-3 w-3" />
-                              </button>
-                            )}
+                            {r.wss_url}
+                            <button
+                              onClick={() => {
+                                setEditing(r.name);
+                                setEditValue(r.wss_url);
+                              }}
+                              title="Fix the address yourself 俾你自己改地址"
+                              className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-700 hover:text-white"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          </span>
+                        )}
+                        {servers.length > 0 && <span className="mt-0.5 block text-[11px] text-slate-400">Server: {servers.map((s) => s.server).join(', ')}</span>}
+                      </td>
+                      <td className="px-3 py-2">
+                        <button
+                          onClick={() => test(r)}
+                          disabled={testing.has(r.name)}
+                          title="Checks that the Gateway can open this address. 測試 Gateway 連唔連到呢個地址。"
+                          className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 disabled:opacity-50"
+                        >
+                          {testing.has(r.name) ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wifi className="h-3.5 w-3.5" />} 測試登入
+                        </button>
+                        {r.tested_at && (
+                          <span className={`block pt-1 text-[11px] ${r.test_ok ? 'text-emerald-300' : 'text-red-400'}`}>
+                            {r.test_note} · {timeAgo(r.tested_at)}
                           </span>
                         )}
                       </td>
-                      <td className="px-3 py-2">
-                        {(r?.status === 'ok' || r?.status === 'server-list' || r?.status === '403') && (
-                          <>
-                            <button
-                              onClick={() => test(r)}
-                              disabled={testing.has(name)}
-                              title="Checks that the Gateway can open this address. 測試 Gateway 連唔連到呢個地址。"
-                              className="inline-flex items-center gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/20 disabled:opacity-50"
-                            >
-                              {testing.has(name) ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wifi className="h-3.5 w-3.5" />} 測試登入
-                            </button>
-                            {r.tested_at && (
-                              <span className={`block pt-1 text-[11px] ${r.test_ok ? 'text-emerald-300' : 'text-red-400'}`}>
-                                {r.test_note} · {timeAgo(r.tested_at)}
-                              </span>
-                            )}
-                          </>
-                        )}
+                      <td className="px-3 py-2 text-end">
+                        <button
+                          onClick={() => remove(r.name)}
+                          title="Remove this entry 刪除呢筆"
+                          className="rounded p-1 text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-400"
+                        >
+                          ✕
+                        </button>
                       </td>
                     </tr>
                   );
@@ -370,13 +327,13 @@ export function BrokerWssFinder() {
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button
           onClick={exportConfig}
-          disabled={found.length === 0}
+          disabled={all.length === 0}
           className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Download className="h-4 w-4" /> 匯出 gateway_config.json
         </button>
         <span className="text-xs text-slate-500">
-          {found.length ? `${found.length} brokers with OK go into the file. 會匯出 ${found.length} 間 OK 嘅券商。` : 'Run the finder first. 請先搵 WSS。'}
+          {all.length ? `Exports ${all.length} brokers with their server names. 會匯出 ${all.length} 間券商同 Server 名。` : 'Add a broker first. 請先加入券商。'}
         </span>
       </div>
     </div>
