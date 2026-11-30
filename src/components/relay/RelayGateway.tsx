@@ -71,7 +71,7 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
       .select('account_id, password')
       .in('account_id', [...idOf.values()]);
     const passwordOf = new Map((creds ?? []).map((c) => [c.account_id as string, (c.password as string | null) ?? '']));
-    const { data: wssRows } = await supabase.from('relay_broker_wss').select('name, wss_url, terminal_servers').eq('status', 'ok');
+    const { data: wssRows } = await supabase.from('relay_broker_wss').select('name, wss_url, terminal_servers').in('status', ['ok', 'server-list', '403']);
     const norm = (s: string) => s.toLowerCase().replace(/\.com$/, '').replace(/[^a-z0-9]/g, '');
     type WssRow = { name: string; wss_url: string; terminal_servers: { server: string; type: string }[] | null };
     const wssRowsTyped = (wssRows ?? []) as WssRow[];
@@ -79,11 +79,14 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
     const wssFor = (broker: string) => wssOf.get(norm(broker)) ?? wssOf.get(norm(broker.split(/[\s-]/)[0] ?? '')) ?? null;
     const accounts = names.map((name) => {
       const wss = wssFor(brokerOf.get(name) ?? '');
-      // Prefer the real server name read from the broker's official web terminal
-      // page; demo accounts use the demo server when the page lists both.
-      const scanned = wss?.terminal_servers?.length
-        ? wss.terminal_servers.find((s) => s.type === 'demo')?.server ?? wss.terminal_servers[0].server
-        : '';
+      // Layer-2 scan gives the real demo/real server names; layer-1 shell pages give
+      // the broker's own server list (type mt5/mt4). Prefer demo, then mt5, then first.
+      const list = wss?.terminal_servers ?? [];
+      const scanned =
+        list.find((s) => s.type === 'demo')?.server ??
+        list.find((s) => s.type === 'mt5')?.server ??
+        list[0]?.server ??
+        '';
       return {
         account_name: name,
         role: members.find((m) => m.account_name === name)!.role,

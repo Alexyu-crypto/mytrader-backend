@@ -32,7 +32,7 @@ interface TerminalServer {
 interface BrokerRow {
   name: string;
   domain: string;
-  status: 'ok' | 'no';
+  status: 'ok' | 'server-list' | '403' | 'no';
   found_url: string;
   wss_url: string;
   terminal_company: string | null;
@@ -47,6 +47,7 @@ interface ScanResult {
   domain: string;
   found_url: string;
   wss_url: string;
+  status?: 'ok' | 'server-list' | '403' | 'no';
   terminal_company?: string;
   terminal_servers?: TerminalServer[];
 }
@@ -126,7 +127,7 @@ export function BrokerWssFinder() {
       return {
         name,
         domain: domainOf(name),
-        status: (r?.wss_url ? 'ok' : 'no') as BrokerRow['status'],
+        status: (r?.status ?? (r?.wss_url ? 'ok' : 'no')) as BrokerRow['status'],
         found_url: r?.found_url ?? '',
         wss_url: r?.wss_url ?? '',
         terminal_company: r?.terminal_company || null,
@@ -194,9 +195,12 @@ export function BrokerWssFinder() {
     setRows((prev) => new Map(prev).set(name, { ...prev.get(name), name, domain: domainOf(name), found_url: wss_url, ...patch } as BrokerRow));
   };
 
-  const found = useMemo(() => BROKERS.map((n) => rows.get(n)).filter((r): r is BrokerRow => r?.status === 'ok'), [rows]);
+  const found = useMemo(() => BROKERS.map((n) => rows.get(n)).filter((r): r is BrokerRow => r?.status === 'ok' || r?.status === 'server-list' || r?.status === '403'), [rows]);
+  const okFull = rows.size ? BROKERS.filter((n) => rows.get(n)?.status === 'ok').length : 0;
+  const okList = BROKERS.filter((n) => rows.get(n)?.status === 'server-list').length;
+  const blocked = BROKERS.filter((n) => rows.get(n)?.status === '403').length;
   const checked = BROKERS.filter((n) => rows.has(n)).length;
-  const visible = BROKERS.filter((n) => !onlyOk || rows.get(n)?.status === 'ok');
+  const visible = BROKERS.filter((n) => !onlyOk || ['ok', 'server-list', '403'].includes(rows.get(n)?.status ?? ''));
 
   const exportConfig = () =>
     downloadJson('gateway_config.json', { brokers: found.map((r) => ({ name: r.name, web_terminal_url: r.wss_url })) });
@@ -210,7 +214,7 @@ export function BrokerWssFinder() {
         <div className="min-w-0 flex-1">
           <p className="font-semibold text-white">Broker WSS Finder</p>
           <p className="text-xs text-slate-400">
-            {BROKERS.length} brokers built in · 內置 {BROKERS.length} 間券商 · {found.length} OK / {checked} checked 已查
+            {BROKERS.length} brokers built in · 內置 {BROKERS.length} 間券商 · OK {okFull} + Server List {okList} + 403 {blocked} / {checked} checked 已查
           </p>
         </div>
         <button
@@ -275,7 +279,11 @@ export function BrokerWssFinder() {
                         {!r ? (
                           <span className="text-xs text-slate-500">-</span>
                         ) : r.status === 'ok' ? (
-                          <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-300">OK</span>
+                          <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-300" title="Found the real MetaQuotes terminal 搵到真 Terminal">OK</span>
+                        ) : r.status === 'server-list' ? (
+                          <span className="rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-xs font-semibold text-sky-300" title="Found the broker's server list on the shell page 外殼頁搵到 Server 清單">OK-SERVER-LIST</span>
+                        ) : r.status === '403' ? (
+                          <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-300" title="Real web trader host that blocks robots — needs browser verification 真 webtrader 網域但擋機械人，需 Browser 驗證">403 - 需 Browser</span>
                         ) : (
                           <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-400">NO</span>
                         )}
@@ -315,7 +323,7 @@ export function BrokerWssFinder() {
                         )}
                       </td>
                       <td className="px-3 py-2">
-                        {r?.status === 'ok' && (
+                        {(r?.status === 'ok' || r?.status === 'server-list' || r?.status === '403') && (
                           <>
                             <button
                               onClick={() => test(r)}
