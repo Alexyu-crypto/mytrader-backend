@@ -3,7 +3,6 @@ import { useConfirm } from '@/hooks/useConfirm';
 import { Download, Loader2, Pencil, Plus, Wifi } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { timeAgo } from '@/lib/format';
-import { useConfirm } from '@/hooks/useConfirm';
 
 const WS_TIMEOUT_MS = 6000;
 const MAX_NAME = 60;
