@@ -52,6 +52,7 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
   const [error, setError] = useState('');
   const [issued, setIssued] = useState(false);
   const [missing, setMissing] = useState<string[]>([]);
+  const [noWss, setNoWss] = useState<string[]>([]);
 
   const issueKey = async () => {
     if (group.has_gateway_key && !window.confirm('A new key stops the Gateway that is using the old one. Continue? 新鑰匙會令舊設定檔失效，繼續？')) return;
@@ -61,22 +62,28 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
     setBusy(false);
     if (err || typeof data !== 'string') return setError('Could not create the key. 未能產生鑰匙。');
     const names = members.map((m) => m.account_name).filter((n): n is string => !!n);
-    const { data: rows } = await supabase.from('accounts').select('id, account_name, broker_server').in('account_name', names);
+    const { data: rows } = await supabase.from('accounts').select('id, account_name, broker, broker_server').in('account_name', names);
     const serverOf = new Map((rows ?? []).map((r) => [r.account_name as string, (r.broker_server as string | null) ?? '']));
+    const brokerOf = new Map((rows ?? []).map((r) => [r.account_name as string, (r.broker as string | null) ?? '']));
     const idOf = new Map((rows ?? []).map((r) => [r.account_name as string, r.id as string]));
     const { data: creds, error: credErr } = await supabase
       .from('account_credentials')
       .select('account_id, password')
       .in('account_id', [...idOf.values()]);
     const passwordOf = new Map((creds ?? []).map((c) => [c.account_id as string, (c.password as string | null) ?? '']));
+    const { data: wssRows } = await supabase.from('relay_broker_wss').select('name, wss_url').eq('status', 'ok');
+    const norm = (s: string) => s.toLowerCase().replace(/\.com$/, '').replace(/[^a-z0-9]/g, '');
+    const wssOf = new Map((wssRows ?? []).map((r) => [norm(r.name as string), r.wss_url as string]));
+    const wssFor = (broker: string) => wssOf.get(norm(broker)) ?? wssOf.get(norm(broker.split(/[\s-]/)[0] ?? '')) ?? '';
     const accounts = names.map((name) => ({
       account_name: name,
       role: members.find((m) => m.account_name === name)!.role,
       login: Number(name.match(/\d{5,}/)?.[0] ?? 0),
       server: serverOf.get(name) ?? '',
       password: passwordOf.get(idOf.get(name) ?? '') ?? '',
-      web_terminal_url: '',
+      web_terminal_url: wssFor(brokerOf.get(name) ?? ''),
     }));
+    const noWss = accounts.filter((a) => !a.web_terminal_url).map((a) => a.account_name);
     const config = {
       supabase_url: supabaseUrl,
       anon_key: supabaseAnonKey,
@@ -90,6 +97,7 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
     downloadText('gateway_config.json', JSON.stringify(config, null, 2));
     setMissing(credErr ? names : accounts.filter((a) => !a.password).map((a) => a.account_name));
     setIssued(true);
+    setNoWss(noWss);
     onChanged();
   };
 
@@ -122,6 +130,11 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
       {issued && missing.length > 0 && (
         <p className="mt-2 text-xs text-amber-300">
           No saved password for {missing.join(', ')}. Type it into gateway_config.json yourself. 平台冇存呢個戶口嘅密碼，要自己填入設定檔。
+        </p>
+      )}
+      {issued && noWss.length > 0 && (
+        <p className="mt-2 text-xs text-amber-300">
+          No broker WSS found for {noWss.join(', ')} — they will use the shared web_terminal_url. Run Broker WSS Finder or run the Broker WSS Finder first. 呢啲戶口未配到所屬券商嘅 WSS，會用返共用嗰個地址；可以喺上面 Broker WSS Finder 撳掃描再重新產生設定檔。
         </p>
       )}
       {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
