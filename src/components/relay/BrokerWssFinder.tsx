@@ -314,6 +314,9 @@ export function BrokerWssFinder() {
               </tbody>
             </table>
           </div>
+          <p className="mt-2 text-xs text-slate-500">
+            Note 注意: some brokers (e.g. FxPro) only accept connections that come from their own web terminal page, so 測試登入 here can show 被拒絕 even when the address is correct. The real test is running the Gateway, which connects with browser headers. 部分券商只接受自己網頁 Terminal 嘅連線，所以呢度被拒絕唔代表地址錯；真正測試要用 Gateway 行一次。
+          </p>
         </>
       )}
 
