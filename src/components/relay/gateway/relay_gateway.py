@@ -51,14 +51,19 @@ def _origin_of(url):
     return None
 
 
-def _origin_for_terminal(url):
+def _suppress_origin(url):
+    # FxPro's WAF rejects any wss handshake that carries an Origin header
+    # (verified: Origin present -> 403, Origin absent + browser UA -> 101).
     try:
-        parsed = urlparse(str(url))
-        host = parsed.hostname or ""
-        if host.endswith("-prod.fxpro.group"):
-            return f"https://{host.removesuffix('-prod.fxpro.group')}.fxpro.group"
+        host = urlparse(str(url)).hostname or ""
+        return host == "fxpro.group" or host.endswith(".fxpro.group")
     except Exception:
-        pass
+        return False
+
+
+def _origin_for_terminal(url):
+    if _suppress_origin(url):
+        return None
     return _origin_of(url)
 
 
@@ -87,10 +92,12 @@ def _wrap_ws_connect(module, name):
 
 
 def install_browser_ws_headers():
-    """Brokers like FxPro answer 403 to a bare wss connect.
+    """Brokers answer 403 to a bare wss connect.
 
     Patches the websocket libraries underneath the SDK so every connection
-    carries the same Origin / User-Agent the real web terminal browser sends.
+    carries browser User-Agent / Accept-Language headers. Most brokers also
+    need the web-terminal Origin; FxPro instead rejects any handshake that
+    has an Origin header, so _suppress_origin skips it there.
     Must be called before mtsocketapi is imported.
     """
     try:
@@ -135,7 +142,7 @@ install_browser_ws_headers()
 
 from mtsocketapi import MT5WebClient, MT5WebClientOptions, Side
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 DEFAULT_WEB_TERMINAL = "wss://web.metatrader.app/terminal"
 HEARTBEAT_SECONDS = 5
 RECONNECT_SECONDS = 10
@@ -171,7 +178,7 @@ def web_client_options(url, page_url=""):
     params = _params(MT5WebClientOptions)
     kwargs = {}
     if params:
-        origin = _origin_of(page_url) or _origin_for_terminal(url)
+        origin = _origin_for_terminal(url) or (_origin_of(page_url) if not _suppress_origin(url) else None)
         if origin and _supports(params, "origin"):
             kwargs["origin"] = origin
         for name in ("headers", "extra_headers", "additional_headers"):
@@ -281,7 +288,8 @@ class Account:
             self.error = str(e)[:200]
             log(f"{self.name} login failed ({self.server or '-'} via {self.url}): {self.error}")
             if "403" in self.error or "forbidden" in self.error.lower():
-                log("  The connect already sends browser Origin / User-Agent headers. If this keeps failing, the broker's web terminal is blocking non-browser clients; the next step is the browser-session route.")
+                hint = "FxPro-style broker: Origin header is already suppressed for *.fxpro.group." if _suppress_origin(self.url) else "Browser Origin / User-Agent headers are already sent."
+                log(f"  {hint} If this keeps failing, the broker wants a browser session (cookies); the next step is the browser-session route.")
             elif self.url == DEFAULT_WEB_TERMINAL and self.server and not self.server.startswith("MetaQuotes"):
                 log("  Hint: put your broker's MT5 web terminal address (wss://...) in web_terminal_url for this account.")
             return False
