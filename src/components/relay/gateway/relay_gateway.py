@@ -7,6 +7,8 @@ program. Put this file, mt4_direct.py, start_gateway.bat and gateway_config.json
 bindings\\python (next to example_mt5.py) and run start_gateway.bat.
 """
 
+import functools
+import importlib
 import inspect
 import json
 import os
@@ -17,10 +19,104 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
+
+
+BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+BROWSER_HEADERS = {"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}
+
+
+def _params(fn):
+    try:
+        return set(inspect.signature(fn).parameters)
+    except (TypeError, ValueError):
+        return None
+
+
+def _origin_of(url):
+    try:
+        p = urlparse(str(url))
+        if p.netloc:
+            return f"https://{p.netloc}"
+    except Exception:
+        pass
+    return None
+
+
+def _wrap_ws_connect(module, name):
+    fn = getattr(module, name, None)
+    if fn is None or not callable(fn) or getattr(fn, "_browser_headers", False):
+        return
+
+    @functools.wraps(fn)
+    def wrapped(url, *args, **kwargs):
+        params = _params(fn)
+        origin = _origin_of(url)
+        if params:
+            if origin and "origin" in params:
+                kwargs.setdefault("origin", origin)
+            for key in ("extra_headers", "additional_headers", "header"):
+                if key in params:
+                    kwargs.setdefault(key, dict(BROWSER_HEADERS))
+                    break
+            if "user_agent_header" in params:
+                kwargs.setdefault("user_agent_header", BROWSER_UA)
+        return fn(url, *args, **kwargs)
+
+    wrapped._browser_headers = True
+    setattr(module, name, wrapped)
+
+
+def install_browser_ws_headers():
+    """Brokers like FxPro answer 403 to a bare wss connect.
+
+    Patches the websocket libraries underneath the SDK so every connection
+    carries the same Origin / User-Agent the real web terminal browser sends.
+    Must be called before mtsocketapi is imported.
+    """
+    try:
+        import websockets
+        _wrap_ws_connect(websockets, "connect")
+        for sub in ("legacy.client", "asyncio.client"):
+            try:
+                _wrap_ws_connect(importlib.import_module(f"websockets.{sub}"), "connect")
+            except ImportError:
+                pass
+    except ImportError:
+        pass
+    try:
+        import websocket
+        orig_connect = websocket.WebSocket.connect
+        if not getattr(orig_connect, "_browser_headers", False):
+            params = _params(orig_connect)
+
+            @functools.wraps(orig_connect)
+            def ws_connect(self, url, *args, **kwargs):
+                origin = _origin_of(url)
+                if origin and params and "origin" in params and kwargs.get("origin") is None:
+                    kwargs["origin"] = origin
+                if params and "header" in params:
+                    extra = kwargs.get("header")
+                    if extra is None or isinstance(extra, dict):
+                        lines = [f"{k}: {v}" for k, v in (extra or {}).items()]
+                    elif isinstance(extra, str):
+                        lines = [extra]
+                    else:
+                        lines = [str(h) for h in extra]
+                    kwargs["header"] = [f"{k}: {v}" for k, v in BROWSER_HEADERS.items()] + lines
+                return orig_connect(self, url, *args, **kwargs)
+
+            ws_connect._browser_headers = True
+            websocket.WebSocket.connect = ws_connect
+    except ImportError:
+        pass
+
+
+install_browser_ws_headers()
 
 from mtsocketapi import MT5WebClient, MT5WebClientOptions, Side
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 DEFAULT_WEB_TERMINAL = "wss://web.metatrader.app/terminal"
 HEARTBEAT_SECONDS = 5
 RECONNECT_SECONDS = 10
@@ -49,6 +145,25 @@ def pick(obj, *names):
         if v is not None:
             return v
     return None
+
+
+def web_client_options(url):
+    """MT5WebClientOptions, with browser headers when this SDK version takes them."""
+    params = _params(MT5WebClientOptions)
+    kwargs = {}
+    if params and "kwargs" not in params:
+        origin = _origin_of(url)
+        if origin and "origin" in params:
+            kwargs["origin"] = origin
+        for name in ("headers", "extra_headers", "additional_headers"):
+            if name in params:
+                kwargs[name] = dict(BROWSER_HEADERS)
+                break
+        if "user_agent" in params:
+            kwargs["user_agent"] = BROWSER_UA
+        elif "user_agent_header" in params:
+            kwargs["user_agent_header"] = BROWSER_UA
+    return MT5WebClientOptions(**kwargs)
 
 
 def login_params(client):
@@ -131,7 +246,7 @@ class Account:
                     self.client.close()
                 except Exception:
                     pass
-            self.client = MT5WebClient(self.url, MT5WebClientOptions())
+            self.client = MT5WebClient(self.url, web_client_options(self.url))
             self.client.on_trade_event = lambda _e: self.wake.set()
             self.client.on_disconnected = lambda info: log(f"{self.name} disconnected: {info}")
             self.client.on_warning = lambda text: log(f"{self.name} warning: {text}")
@@ -146,7 +261,9 @@ class Account:
         except Exception as e:
             self.error = str(e)[:200]
             log(f"{self.name} login failed ({self.server or '-'} via {self.url}): {self.error}")
-            if self.url == DEFAULT_WEB_TERMINAL and self.server and not self.server.startswith("MetaQuotes"):
+            if "403" in self.error or "forbidden" in self.error.lower():
+                log("  The connect already sends browser Origin / User-Agent headers. If this keeps failing, the broker's web terminal is blocking non-browser clients; the next step is the browser-session route.")
+            elif self.url == DEFAULT_WEB_TERMINAL and self.server and not self.server.startswith("MetaQuotes"):
                 log("  Hint: put your broker's MT5 web terminal address (wss://...) in web_terminal_url for this account.")
             return False
 
