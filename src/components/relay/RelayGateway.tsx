@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Download, KeyRound, Loader2, RadioTower } from 'lucide-react';
 import { supabase, supabaseAnonKey, supabaseUrl } from '@/lib/supabase';
 import { timeAgo } from '@/lib/format';
-import type { RelayGroup, RelayMember } from '@/lib/relay';
+import { isDemoServer, type RelayGroup, type RelayMember } from '@/lib/relay';
 import gatewayScript from './gateway/relay_gateway.py?raw';
 import gatewayBat from './gateway/start_gateway.bat?raw';
 import mt4Script from './gateway/mt4_direct.py?raw';
@@ -58,11 +58,18 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
     if (group.has_gateway_key && !window.confirm('A new key stops the Gateway that is using the old one. Continue? 新鑰匙會令舊設定檔失效，繼續？')) return;
     setBusy(true);
     setError('');
+    const names = members.map((m) => m.account_name).filter((n): n is string => !!n);
+    const { data: rows } = await supabase.from('accounts').select('id, account_name, broker, broker_server').in('account_name', names);
+    const nonDemo = (rows ?? [])
+      .filter((r) => !isDemoServer(r.broker_server as string | null))
+      .map((r) => `${r.account_name} (${r.broker_server || 'server missing'})`);
+    if (nonDemo.length > 0) {
+      setBusy(false);
+      return setError(`Relay Test only accepts Demo/Practice Server accounts: ${nonDemo.join(', ')}. 此測試組只接受 Demo／Practice Server，請先移除 Real 戶口。`);
+    }
     const { data, error: err } = await supabase.rpc('relay_gateway_rotate_key', { p_group_id: group.id });
     setBusy(false);
     if (err || typeof data !== 'string') return setError('Could not create the key. 未能產生鑰匙。');
-    const names = members.map((m) => m.account_name).filter((n): n is string => !!n);
-    const { data: rows } = await supabase.from('accounts').select('id, account_name, broker, broker_server').in('account_name', names);
     const serverOf = new Map((rows ?? []).map((r) => [r.account_name as string, (r.broker_server as string | null) ?? '']));
     const brokerOf = new Map((rows ?? []).map((r) => [r.account_name as string, (r.broker as string | null) ?? '']));
     const idOf = new Map((rows ?? []).map((r) => [r.account_name as string, r.id as string]));
@@ -105,7 +112,6 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
       gateway_key: data,
       web_terminal_url: 'wss://web.metatrader.app/terminal',
       page_url: '',
-      browser_cookie: '',
       license_key: '',
       mt5: accounts,
       mt4: [],
@@ -138,9 +144,6 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
           {group.has_gateway_key ? 'New key + config 重新產生設定檔' : 'Key + config 產生設定檔'}
         </button>
       </div>
-      <p className="mt-2 text-xs text-slate-400">
-        If FxPro still returns 403, open its Web Terminal in a browser, copy the request Cookie value from the WSS connection, and paste it into <span className="font-mono text-slate-300">browser_cookie</span> in gateway_config.json. Keep this file private. 如果 FxPro 仍然 403，請喺瀏覽器開啟 Web Terminal，從 WSS 連線複製 Cookie，貼入 gateway_config.json 嘅 <span className="font-mono text-slate-300">browser_cookie</span>；設定檔必須保密。
-      </p>
       {issued && missing.length === 0 && (
         <p className="mt-2 text-xs text-emerald-300">
           gateway_config.json downloaded with passwords filled in. MT4 accounts are added to it by the Gateway itself. Keep it private. 已下載，密碼已自動填好；MT4 戶口會由 Gateway 自動寫入。唔好俾人。

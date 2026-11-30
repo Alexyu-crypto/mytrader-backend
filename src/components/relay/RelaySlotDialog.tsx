@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import type { Account } from '@/lib/types';
-import type { RelayMember } from '@/lib/relay';
+import { isDemoServer, type RelayMember } from '@/lib/relay';
 
 export function RelaySlotDialog({
   member,
@@ -19,7 +19,9 @@ export function RelaySlotDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const options = accounts.filter((a) => !taken.has(a.account_name)).sort((a, b) => a.account_name.localeCompare(b.account_name));
+  const options = accounts
+    .filter((a) => !taken.has(a.account_name) && isDemoServer(a.broker_server))
+    .sort((a, b) => a.account_name.localeCompare(b.account_name));
   const [account, setAccount] = useState('');
   const [broker, setBroker] = useState('');
   const [saving, setSaving] = useState(false);
@@ -32,7 +34,8 @@ export function RelaySlotDialog({
   };
 
   const save = async () => {
-    if (!account || isLive) return;
+    const selected = accounts.find((a) => a.account_name === account);
+    if (!selected || !isDemoServer(selected.broker_server) || isLive) return;
     setSaving(true);
     setError('');
     const { error: err } = await supabase
@@ -70,12 +73,12 @@ export function RelaySlotDialog({
               <option value="">Select... 請選擇</option>
               {options.map((a) => (
                 <option key={a.id} value={a.account_name}>
-                  {a.account_name} · {a.broker || '-'} · {a.platform}
+                  {a.account_name} · {a.broker || '-'} · {a.broker_server || 'server missing'}
                   {liveLinked.has(a.account_name) ? ' (live copy 正式跟單)' : ''}
                 </option>
               ))}
             </select>
-            {options.length === 0 && <p className="mt-1 text-xs text-slate-500">No free accounts. Add demo accounts on the Accounts page first. 請先喺戶口頁加入 Demo 戶口。</p>}
+            {options.length === 0 && <p className="mt-1 text-xs text-slate-500">No free Demo/Practice Server accounts. Add a demo account and server first. 暫時冇可用 Demo／Practice Server 戶口，請先加入 Demo 戶口及 Server。</p>}
           </div>
 
           {isLive && (

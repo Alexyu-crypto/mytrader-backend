@@ -80,6 +80,11 @@ export interface RelayLogRow {
 
 export const RELAY_TEST_GROUP = 'Copy Group - Relay Test';
 
+export function isDemoServer(server: string | null | undefined): boolean {
+  const normalized = (server ?? '').toLowerCase();
+  return normalized.includes('demo') || normalized.includes('practice');
+}
+
 export const ENGINE_OPTIONS: { key: RelayEngine; label: string }[] = [
   { key: 'metaapi', label: 'MetaAPI' },
   { key: 'ea', label: 'EA' },

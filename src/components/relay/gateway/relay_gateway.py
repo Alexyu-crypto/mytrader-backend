@@ -24,14 +24,6 @@ from urllib.parse import urlparse
 
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 BROWSER_HEADERS = {"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}
-ACTIVE_BROWSER_COOKIE = ""
-
-
-def browser_headers():
-    headers = dict(BROWSER_HEADERS)
-    if ACTIVE_BROWSER_COOKIE:
-        headers["Cookie"] = ACTIVE_BROWSER_COOKIE
-    return headers
 
 
 def _params(fn):
@@ -92,7 +84,7 @@ def _wrap_ws_connect(module, name):
                 kwargs.setdefault("origin", origin)
             for key in ("extra_headers", "additional_headers", "header"):
                 if _supports(params, key):
-                    kwargs.setdefault(key, browser_headers())
+                    kwargs.setdefault(key, dict(BROWSER_HEADERS))
                     break
             if _supports(params, "user_agent_header"):
                 kwargs.setdefault("user_agent_header", BROWSER_UA)
@@ -109,8 +101,7 @@ def install_browser_ws_headers():
     carries browser User-Agent / Accept-Language headers. Most brokers also
     need the web-terminal Origin; FxPro instead rejects any handshake that
     has an Origin header, so _suppress_origin removes it there and disables
-    websocket-client's automatic Origin generation. A browser_cookie in the
-    local config is added only to the Gateway's outbound WSS request.
+    websocket-client's automatic Origin generation.
     Must be called before mtsocketapi is imported.
     """
     try:
@@ -149,7 +140,7 @@ def install_browser_ws_headers():
                         lines = [str(h) for h in extra]
                     if suppress_origin:
                         lines = [line for line in lines if not line.lower().startswith("origin:")]
-                    kwargs["header"] = [f"{k}: {v}" for k, v in browser_headers().items()] + lines
+                    kwargs["header"] = [f"{k}: {v}" for k, v in BROWSER_HEADERS.items()] + lines
                 return orig_connect(self, url, *args, **kwargs)
 
             ws_connect._browser_headers = True
@@ -162,7 +153,7 @@ install_browser_ws_headers()
 
 from mtsocketapi import MT5WebClient, MT5WebClientOptions, Side
 
-VERSION = "1.3.4"
+VERSION = "1.3.5"
 DEFAULT_WEB_TERMINAL = "wss://web.metatrader.app/terminal"
 HEARTBEAT_SECONDS = 5
 RECONNECT_SECONDS = 10
@@ -203,7 +194,7 @@ def web_client_options(url, page_url=""):
             kwargs["origin"] = origin
         for name in ("headers", "extra_headers", "additional_headers"):
             if _supports(params, name):
-                kwargs[name] = browser_headers()
+                kwargs[name] = dict(BROWSER_HEADERS)
                 break
         if _supports(params, "user_agent"):
             kwargs["user_agent"] = BROWSER_UA
@@ -224,20 +215,18 @@ def mt5_entries(cfg):
 
 
 def load_config():
-    global ACTIVE_BROWSER_COOKIE
     if not os.path.exists(CONFIG_PATH):
         sys.exit("gateway_config.json not found. Download it from the Relay Test group page.")
     with open(CONFIG_PATH, encoding="utf-8") as f:
         cfg = json.load(f)
-    ACTIVE_BROWSER_COOKIE = str(cfg.get("browser_cookie") or "").strip()
-    if ACTIVE_BROWSER_COOKIE:
-        log("Browser session cookie loaded locally for WSS connections.")
     ready = []
     for a in mt5_entries(cfg):
         if not a.get("password"):
             log(f"MT5 {a['account_name']} skipped: fill in its password in gateway_config.json.")
         elif not (a.get("server") or "").strip():
             log(f"MT5 {a['account_name']} skipped: fill in its server (e.g. FxPro-MT5 Demo) in gateway_config.json.")
+        elif not any(marker in a["server"].lower() for marker in ("demo", "practice")):
+            log(f"MT5 {a['account_name']} skipped: Relay Test only accepts Demo/Practice servers; use EA or MetaApi for real accounts.")
         else:
             ready.append(a)
     cfg["mt5_ready"] = ready
@@ -312,8 +301,8 @@ class Account:
             self.error = str(e)[:200]
             log(f"{self.name} login failed ({self.server or '-'} via {self.url}): {self.error}")
             if "403" in self.error or "forbidden" in self.error.lower():
-                hint = "FxPro-style broker: Origin is suppressed. Add a fresh browser_cookie to gateway_config.json if the WSS requires a browser session." if _suppress_origin(self.url) else "Browser Origin / User-Agent headers are already sent."
-                log(f"  {hint} If this keeps failing, the broker wants a browser session (cookies); the next step is the browser-session route.")
+                hint = "This Relay Test only accepts Demo/Practice servers; real accounts must use EA or MetaApi." if _suppress_origin(self.url) else "Browser Origin / User-Agent headers are already sent."
+                log(f"  {hint}")
             elif self.url == DEFAULT_WEB_TERMINAL and self.server and not self.server.startswith("MetaQuotes"):
                 log("  Hint: put your broker's MT5 web terminal address (wss://...) in web_terminal_url for this account.")
             return False
