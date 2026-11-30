@@ -55,18 +55,27 @@ export function useAuth() {
     if (!userId) return;
     let cancelled = false;
     setAccess({ state: 'checking' });
-    supabase
-      .from('app_members')
-      .select('role, status')
-      .eq('user_id', userId)
-      .maybeSingle()
-      .abortSignal(AbortSignal.timeout(15_000))
-      .then(({ data, error }) => {
+    const checkAccess = async () => {
+      try {
+        const { data, error } = await Promise.race([
+          supabase
+            .from('app_members')
+            .select('role, status')
+            .eq('user_id', userId)
+            .maybeSingle(),
+          new Promise<never>((_, reject) => {
+            window.setTimeout(() => reject(new Error('Access check timed out')), 15_000);
+          }),
+        ]);
         if (cancelled) return;
         if (error) setAccess({ state: 'error' });
         else if (data?.status === 'active' && ['admin', 'trader', 'client', 'agent', 'finance', 'ib_manager', 'account_opening', 'broker_files'].includes(data.role)) setAccess({ state: 'active', role: data.role as Role });
         else setAccess({ state: 'no_access' });
-      });
+      } catch {
+        if (!cancelled) setAccess({ state: 'error' });
+      }
+    };
+    void checkAccess();
     return () => {
       cancelled = true;
     };
