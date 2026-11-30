@@ -28,9 +28,17 @@ BROWSER_HEADERS = {"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"
 
 def _params(fn):
     try:
-        return set(inspect.signature(fn).parameters)
+        signature = inspect.signature(fn)
+        params = set(signature.parameters)
+        if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values()):
+            params.add('__kwargs__')
+        return params
     except (TypeError, ValueError):
         return None
+
+
+def _supports(params, name):
+    return bool(params and (name in params or '__kwargs__' in params))
 
 
 def _origin_of(url):
@@ -64,13 +72,13 @@ def _wrap_ws_connect(module, name):
         params = _params(fn)
         origin = _origin_for_terminal(url)
         if params:
-            if origin and "origin" in params:
+            if origin and _supports(params, "origin"):
                 kwargs.setdefault("origin", origin)
             for key in ("extra_headers", "additional_headers", "header"):
-                if key in params:
+                if _supports(params, key):
                     kwargs.setdefault(key, dict(BROWSER_HEADERS))
                     break
-            if "user_agent_header" in params:
+            if _supports(params, "user_agent_header"):
                 kwargs.setdefault("user_agent_header", BROWSER_UA)
         return fn(url, *args, **kwargs)
 
@@ -103,10 +111,10 @@ def install_browser_ws_headers():
 
             @functools.wraps(orig_connect)
             def ws_connect(self, url, *args, **kwargs):
-                origin = _origin_of(url)
-                if origin and params and "origin" in params and kwargs.get("origin") is None:
+                origin = _origin_for_terminal(url)
+                if origin and _supports(params, "origin") and kwargs.get("origin") is None:
                     kwargs["origin"] = origin
-                if params and "header" in params:
+                if _supports(params, "header"):
                     extra = kwargs.get("header")
                     if extra is None or isinstance(extra, dict):
                         lines = [f"{k}: {v}" for k, v in (extra or {}).items()]
@@ -162,17 +170,17 @@ def web_client_options(url, page_url=""):
     """MT5WebClientOptions, with the real web-terminal origin and browser headers."""
     params = _params(MT5WebClientOptions)
     kwargs = {}
-    if params and "kwargs" not in params:
+    if params:
         origin = _origin_of(page_url) or _origin_for_terminal(url)
-        if origin and "origin" in params:
+        if origin and _supports(params, "origin"):
             kwargs["origin"] = origin
         for name in ("headers", "extra_headers", "additional_headers"):
-            if name in params:
+            if _supports(params, name):
                 kwargs[name] = dict(BROWSER_HEADERS)
                 break
-        if "user_agent" in params:
+        if _supports(params, "user_agent"):
             kwargs["user_agent"] = BROWSER_UA
-        elif "user_agent_header" in params:
+        elif _supports(params, "user_agent_header"):
             kwargs["user_agent_header"] = BROWSER_UA
     return MT5WebClientOptions(**kwargs)
 
