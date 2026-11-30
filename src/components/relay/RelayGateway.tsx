@@ -105,6 +105,7 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
       gateway_key: data,
       web_terminal_url: 'wss://web.metatrader.app/terminal',
       page_url: '',
+      browser_cookie: '',
       license_key: '',
       mt5: accounts,
       mt4: [],
@@ -137,6 +138,9 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
           {group.has_gateway_key ? 'New key + config 重新產生設定檔' : 'Key + config 產生設定檔'}
         </button>
       </div>
+      <p className="mt-2 text-xs text-slate-400">
+        If FxPro still returns 403, open its Web Terminal in a browser, copy the request Cookie value from the WSS connection, and paste it into <span className="font-mono text-slate-300">browser_cookie</span> in gateway_config.json. Keep this file private. 如果 FxPro 仍然 403，請喺瀏覽器開啟 Web Terminal，從 WSS 連線複製 Cookie，貼入 gateway_config.json 嘅 <span className="font-mono text-slate-300">browser_cookie</span>；設定檔必須保密。
+      </p>
       {issued && missing.length === 0 && (
         <p className="mt-2 text-xs text-emerald-300">
           gateway_config.json downloaded with passwords filled in. MT4 accounts are added to it by the Gateway itself. Keep it private. 已下載，密碼已自動填好；MT4 戶口會由 Gateway 自動寫入。唔好俾人。
