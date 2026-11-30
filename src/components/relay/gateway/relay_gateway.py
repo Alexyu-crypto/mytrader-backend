@@ -43,6 +43,17 @@ def _origin_of(url):
     return None
 
 
+def _origin_for_terminal(url):
+    try:
+        parsed = urlparse(str(url))
+        host = parsed.hostname or ""
+        if host.endswith("-prod.fxpro.group"):
+            return f"https://{host.removesuffix('-prod.fxpro.group')}.fxpro.group"
+    except Exception:
+        pass
+    return _origin_of(url)
+
+
 def _wrap_ws_connect(module, name):
     fn = getattr(module, name, None)
     if fn is None or not callable(fn) or getattr(fn, "_browser_headers", False):
@@ -51,7 +62,7 @@ def _wrap_ws_connect(module, name):
     @functools.wraps(fn)
     def wrapped(url, *args, **kwargs):
         params = _params(fn)
-        origin = _origin_of(url)
+        origin = _origin_for_terminal(url)
         if params:
             if origin and "origin" in params:
                 kwargs.setdefault("origin", origin)
@@ -116,7 +127,7 @@ install_browser_ws_headers()
 
 from mtsocketapi import MT5WebClient, MT5WebClientOptions, Side
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 DEFAULT_WEB_TERMINAL = "wss://web.metatrader.app/terminal"
 HEARTBEAT_SECONDS = 5
 RECONNECT_SECONDS = 10
@@ -147,12 +158,12 @@ def pick(obj, *names):
     return None
 
 
-def web_client_options(url):
-    """MT5WebClientOptions, with browser headers when this SDK version takes them."""
+def web_client_options(url, page_url=""):
+    """MT5WebClientOptions, with the real web-terminal origin and browser headers."""
     params = _params(MT5WebClientOptions)
     kwargs = {}
     if params and "kwargs" not in params:
-        origin = _origin_of(url)
+        origin = _origin_of(page_url) or _origin_for_terminal(url)
         if origin and "origin" in params:
             kwargs["origin"] = origin
         for name in ("headers", "extra_headers", "additional_headers"):
@@ -246,7 +257,7 @@ class Account:
                     self.client.close()
                 except Exception:
                     pass
-            self.client = MT5WebClient(self.url, web_client_options(self.url))
+            self.client = MT5WebClient(self.url, web_client_options(self.url, self.page_url))
             self.client.on_trade_event = lambda _e: self.wake.set()
             self.client.on_disconnected = lambda info: log(f"{self.name} disconnected: {info}")
             self.client.on_warning = lambda text: log(f"{self.name} warning: {text}")
