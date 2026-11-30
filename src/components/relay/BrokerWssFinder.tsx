@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, Globe2, Loader2, Radar, Wifi } from 'lucide-react';
+import { Download, Globe2, Loader2, Pencil, Radar, Wifi } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { timeAgo } from '@/lib/format';
 
@@ -90,6 +90,8 @@ export function BrokerWssFinder() {
   const [scanError, setScanError] = useState('');
   const [testing, setTesting] = useState<Set<string>>(new Set());
   const [onlyOk, setOnlyOk] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState('');
 
   const load = useCallback(async () => {
     const { data, error } = await supabase
@@ -167,6 +169,19 @@ export function BrokerWssFinder() {
     });
   };
 
+  const saveEdit = async (name: string) => {
+    const wss_url = editValue.trim().replace(/^http/, 'ws').replace(/\/$/, '');
+    setEditing(null);
+    if (!/^wss:\/\//.test(wss_url)) {
+      if (wss_url !== '') return;
+    }
+    const now = new Date().toISOString();
+    const patch = { status: (wss_url ? 'ok' : 'no') as BrokerRow['status'], wss_url, checked_at: now, test_ok: null, test_note: '', tested_at: null };
+    const { error } = await supabase.from('relay_broker_wss').upsert({ name, domain: domainOf(name), found_url: wss_url, ...patch }, { onConflict: 'name' });
+    if (error) return setLoadError(true);
+    setRows((prev) => new Map(prev).set(name, { ...prev.get(name), name, domain: domainOf(name), found_url: wss_url, ...patch } as BrokerRow));
+  };
+
   const found = useMemo(() => BROKERS.map((n) => rows.get(n)).filter((r): r is BrokerRow => r?.status === 'ok'), [rows]);
   const checked = BROKERS.filter((n) => rows.has(n)).length;
   const visible = BROKERS.filter((n) => !onlyOk || rows.get(n)?.status === 'ok');
@@ -240,7 +255,40 @@ export function BrokerWssFinder() {
                           <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-xs font-semibold text-slate-400">NO</span>
                         )}
                       </td>
-                      <td className="px-3 py-2 font-mono text-xs text-slate-300">{r?.wss_url || '-'}</td>
+                      <td className="px-3 py-2">
+                        {editing === name ? (
+                          <span className="flex items-center gap-1">
+                            <input
+                              value={editValue}
+                              autoFocus
+                              onChange={(e) => setEditValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') saveEdit(name);
+                                if (e.key === 'Escape') setEditing(null);
+                              }}
+                              placeholder="wss://.../terminal"
+                              className="w-56 rounded border border-sky-500/50 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100 outline-none"
+                            />
+                            <button onClick={() => saveEdit(name)} className="rounded bg-sky-500 px-2 py-1 text-xs font-medium text-black">Save 儲存</button>
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1 font-mono text-xs text-slate-300">
+                            {r?.wss_url || '-'}
+                            {r && (
+                              <button
+                                onClick={() => {
+                                  setEditing(name);
+                                  setEditValue(r.wss_url || `wss://${domainOf(name)}.com/terminal`);
+                                }}
+                                title="Fix the address yourself 俾你自己改返正確地址"
+                                className="rounded p-1 text-slate-400 transition-colors hover:bg-slate-700 hover:text-white"
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                            )}
+                          </span>
+                        )}
+                      </td>
                       <td className="px-3 py-2">
                         {r?.status === 'ok' && (
                           <>

@@ -5,6 +5,10 @@
       "hasChanged": false,
       "hash": "56914e16f8fc411f4a50e6af32ca866e8841010e78d1a1b0241b2f9afa4c546f"
     },
+    "broker-wss-finder": {
+      "hasChanged": false,
+      "hash": "e361ab04ad9ca2810b51dc0f818732f4a369b9e5a2dac9649f0f6195dddc65c7"
+    },
     "market-news": {
       "hasChanged": false,
       "hash": "08b727898c7b0cd93eb3cbf626997c29fa6d936d226a233fc7d9135557009961"
@@ -20,10 +24,6 @@
     "terminal-installer": {
       "hasChanged": false,
       "hash": "a267f8d0e506623f6b4ceb7cc4b128b01e340fc4367207cd36995c201ca55bdc"
-    },
-    "broker-wss-finder": {
-      "hasChanged": false,
-      "hash": "a09cbb282730fd70345a0fef480454b9452d5a0d2e22cfcdd402b6cdc019cb18"
     }
   }
 }

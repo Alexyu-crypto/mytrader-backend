@@ -6,7 +6,8 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
 };
 
-const PATTERNS = ["mt5webtraderdemo", "mt5webtrader", "webtrader", "mt5", "trade"];
+const PATTERNS = ["mt5webtraderdemo", "mt5webtrader", "mt4webtraderdemo", "mt4webtrader", "webtrader", "webterminal", "mt5", "trade"];
+const META_MARKER = /metatrader|webtrader/i;
 const MAX_DOMAINS = 10;
 const TIMEOUT_MS = 7000;
 const MAX_BYTES = 300_000;
@@ -35,18 +36,22 @@ async function readSome(res: Response): Promise<string> {
   return new TextDecoder().decode(all);
 }
 
-async function probe(url: string): Promise<boolean> {
+async function probe(url: string): Promise<number> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
     const res = await fetch(url, { signal: ctrl.signal, redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 BrokerWssFinder" } });
+    if (res.status === 403) {
+      res.body?.cancel().catch(() => {});
+      return 403; // host exists and refuses bots - good sign the web terminal is there
+    }
     if (res.status !== 200) {
       res.body?.cancel().catch(() => {});
-      return false;
+      return res.status;
     }
-    return /metatrader/i.test(await readSome(res));
+    return META_MARKER.test(await readSome(res)) ? 200 : 0;
   } catch {
-    return false;
+    return 0;
   } finally {
     clearTimeout(timer);
   }
@@ -54,8 +59,8 @@ async function probe(url: string): Promise<boolean> {
 
 async function findDomain(domain: string) {
   const urls = PATTERNS.map((p) => `https://${p}.${domain}.com`);
-  const hits = await Promise.all(urls.map(probe));
-  const index = hits.findIndex(Boolean);
+  const codes = await Promise.all(urls.map(probe));
+  const index = codes.findIndex((c) => c === 200 || c === 403);
   if (index < 0) return { domain, found_url: "", wss_url: "" };
   const host = new URL(urls[index]).host;
   return { domain, found_url: urls[index], wss_url: `wss://${host}/terminal` };
