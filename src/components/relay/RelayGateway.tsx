@@ -80,8 +80,11 @@ export function RelayGatewaySetup({ group, members, onChanged }: { group: RelayG
     const accounts = names.map((name) => {
       const wss = wssFor(brokerOf.get(name) ?? '');
       // Layer-2 scan gives the real demo/real server names; layer-1 shell pages give
-      // the broker's own server list (type mt5/mt4). Prefer demo, then mt5, then first.
-      const list = wss?.terminal_servers ?? [];
+      // the broker's own server list (type mt5/mt4). Older saved rows hold plain
+      // server-name strings. Prefer demo, then mt5, then first.
+      const list = (wss?.terminal_servers ?? [])
+        .map((s) => (typeof s === 'string' ? { server: s, type: '' } : { server: s.server, type: s.type ?? '' }))
+        .filter((s) => !!s.server);
       const scanned =
         list.find((s) => s.type === 'demo')?.server ??
         list.find((s) => s.type === 'mt5')?.server ??

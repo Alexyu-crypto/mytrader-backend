@@ -36,7 +36,7 @@ interface BrokerRow {
   found_url: string;
   wss_url: string;
   terminal_company: string | null;
-  terminal_servers: TerminalServer[] | null;
+  terminal_servers: (TerminalServer | string)[] | null;
   test_ok: boolean | null;
   test_note: string;
   tested_at: string | null;
@@ -54,6 +54,20 @@ interface ScanResult {
 
 function domainOf(name: string) {
   return name.toLowerCase().replace(/\.com$/, '').replace(/[^a-z0-9]/g, '');
+}
+
+// Rows saved by the previous scan version hold plain server-name strings; the
+// current one holds {server, type, groups}. Normalise both so rendering never
+// crashes on old data.
+function serverList(raw: (TerminalServer | string)[] | null): TerminalServer[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((s) =>
+      typeof s === 'string'
+        ? ({ server: s, type: '', groups: [] } as TerminalServer)
+        : ({ server: s.server, type: s.type ?? '', groups: s.groups ?? [] } as TerminalServer),
+    )
+    .filter((s) => !!s.server);
 }
 
 function downloadJson(name: string, value: unknown) {
@@ -266,10 +280,10 @@ export function BrokerWssFinder() {
                             {r.terminal_company}
                           </span>
                         )}
-                        {r?.terminal_servers && r.terminal_servers.length > 0 && (
+                        {r?.terminal_servers && serverList(r.terminal_servers).length > 0 && (
                           <span className="mt-0.5 block max-w-[240px] text-[11px] text-slate-400">
-                            Server: {r.terminal_servers.map((s) => s.server).join(', ')}
-                            {r.terminal_servers.some((s) => s.groups.length > 0) && (
+                            Server: {serverList(r.terminal_servers).map((s) => s.server).join(', ')}
+                            {serverList(r.terminal_servers).some((s) => s.groups.length > 0) && (
                               <span className="text-slate-500"> · groups 已讀</span>
                             )}
                           </span>
