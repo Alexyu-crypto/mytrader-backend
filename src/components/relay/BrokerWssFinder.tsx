@@ -83,7 +83,7 @@ function testSocket(url: string): Promise<{ ok: boolean; note: string }> {
   });
 }
 
-const EMPTY_FORM = { name: '', server: '', wss_url: '' };
+const EMPTY_FORM = { name: '', server: '', serverType: 'demo', wss_url: '' };
 
 export function BrokerWssFinder() {
   const confirm = useConfirm();
@@ -112,6 +112,7 @@ export function BrokerWssFinder() {
   const saveManual = async () => {
     const name = form.name.trim();
     const server = form.server.trim();
+    const serverType = form.serverType;
     const wss_url = form.wss_url.trim().replace(/^http/, 'ws').replace(/\/$/, '');
     setFormError('');
     if (!name || name.length > MAX_NAME) return setFormError('Please enter a broker name. 請填券商名。');
@@ -125,7 +126,7 @@ export function BrokerWssFinder() {
       found_url: wss_url,
       wss_url,
       terminal_company: name,
-      terminal_servers: server ? [{ server, type: '', groups: [] }] : null,
+      terminal_servers: server ? [{ server, type: serverType, groups: [] }] : null,
       checked_at: now,
       test_ok: null,
       test_note: '',
@@ -180,7 +181,7 @@ export function BrokerWssFinder() {
     downloadJson('gateway_config.json', {
       brokers: all.map((r) => {
         const servers = serverList(r.terminal_servers);
-        return { name: r.name, web_terminal_url: r.wss_url, server: servers[0]?.server ?? '' };
+        return { name: r.name, web_terminal_url: r.wss_url, server: servers.find((s) => s.type === 'demo')?.server ?? servers[0]?.server ?? '' };
       }),
     });
 
@@ -208,7 +209,27 @@ export function BrokerWssFinder() {
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-400">Server 名 Server name</span>
-          <input value={form.server} onChange={(e) => setForm({ ...form, server: e.target.value })} placeholder="FxPro-MT5 Demo" className={input} />
+          <span className="flex gap-2">
+            <input value={form.server} onChange={(e) => setForm({ ...form, server: e.target.value })} placeholder="FxPro-MT5 Demo" className={input} />
+            <span className="inline-flex shrink-0 overflow-hidden rounded-lg border border-slate-700 text-xs font-medium">
+              {(['demo', 'real'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setForm({ ...form, serverType: t })}
+                  className={`px-3 transition-colors ${
+                    form.serverType === t
+                      ? t === 'demo'
+                        ? 'bg-emerald-500 text-black'
+                        : 'bg-amber-500 text-black'
+                      : 'bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {t === 'demo' ? 'Demo' : 'Real'}
+                </button>
+              ))}
+            </span>
+          </span>
         </label>
         <label className="block">
           <span className="mb-1 block text-xs font-medium text-slate-400">WSS URL（成條貼入 Paste the full URL）</span>
@@ -286,7 +307,13 @@ export function BrokerWssFinder() {
                             </button>
                           </span>
                         )}
-                        {servers.length > 0 && <span className="mt-0.5 block text-[11px] text-slate-400">Server: {servers.map((s) => s.server).join(', ')}</span>}
+                        {servers.length > 0 && (
+                          <span className="mt-0.5 block text-[11px] text-slate-400">
+                            Server: {servers
+                              .map((s) => (s.type === 'demo' || s.type === 'real' ? `${s.server}（${s.type === 'demo' ? 'Demo 示範' : 'Real 真實'}）` : s.server))
+                              .join(', ')}
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         <button
