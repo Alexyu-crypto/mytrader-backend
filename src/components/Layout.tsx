@@ -45,7 +45,7 @@ export function visiblePages(role: Role): PageKey[] {
   if (role === 'account_opening') return ['opening'];
   if (role === 'broker_files') return ['broker-files'];
   const adminOnly: PageKey[] = ['users', 'ib', 'opening', 'rebates'];
-  return NAV_ITEMS.map((item) => item.key).filter((key) => key !== 'agent' && key !== 'partner' && key !== 'membership' && key !== 'pc-setup' && (!adminOnly.includes(key) || role === 'admin'));
+  return NAV_ITEMS.map((item) => item.key).filter((key) => key !== 'agent' && key !== 'partner' && key !== 'membership' && key !== 'pc-setup' && key !== 'my-accounts' && (!adminOnly.includes(key) || role === 'admin'));
 }
 
 export function Layout({
