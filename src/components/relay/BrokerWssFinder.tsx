@@ -29,6 +29,8 @@ interface BrokerRow {
   status: 'ok' | 'no';
   found_url: string;
   wss_url: string;
+  terminal_company: string | null;
+  terminal_servers: string[] | null;
   test_ok: boolean | null;
   test_note: string;
   tested_at: string | null;
@@ -39,6 +41,8 @@ interface ScanResult {
   domain: string;
   found_url: string;
   wss_url: string;
+  terminal_company?: string;
+  terminal_servers?: string[];
 }
 
 function domainOf(name: string) {
@@ -96,7 +100,7 @@ export function BrokerWssFinder() {
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from('relay_broker_wss')
-      .select('name, domain, status, found_url, wss_url, test_ok, test_note, tested_at, checked_at');
+      .select('name, domain, status, found_url, wss_url, terminal_company, terminal_servers, test_ok, test_note, tested_at, checked_at');
     if (error) return setLoadError(true);
     setLoadError(false);
     setRows(new Map((data as BrokerRow[]).map((r) => [r.name, r])));
@@ -119,6 +123,8 @@ export function BrokerWssFinder() {
         status: (r?.wss_url ? 'ok' : 'no') as BrokerRow['status'],
         found_url: r?.found_url ?? '',
         wss_url: r?.wss_url ?? '',
+        terminal_company: r?.terminal_company || null,
+        terminal_servers: r?.terminal_servers?.length ? r.terminal_servers : null,
         checked_at: now,
       };
     });
@@ -245,6 +251,16 @@ export function BrokerWssFinder() {
                       <td className="px-3 py-2 text-slate-200">
                         {name}
                         <span className="block text-[11px] text-slate-500">{domainOf(name)}.com</span>
+                        {r?.terminal_company && (
+                          <span className="mt-0.5 block text-[11px] text-sky-300/80" title="Read from the broker's official web terminal page 從券商官方 Terminal 頁面讀到">
+                            {r.terminal_company}
+                          </span>
+                        )}
+                        {r?.terminal_servers && r.terminal_servers.length > 0 && (
+                          <span className="mt-0.5 block max-w-[220px] text-[11px] text-slate-400">
+                            Server: {r.terminal_servers.join(', ')}
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         {!r ? (

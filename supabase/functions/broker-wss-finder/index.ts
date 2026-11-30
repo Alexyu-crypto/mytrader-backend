@@ -36,22 +36,84 @@ async function readSome(res: Response): Promise<string> {
   return new TextDecoder().decode(all);
 }
 
-async function probe(url: string): Promise<number> {
+// Pull the inline `window.__terminal_params = {...}` object out of a web terminal
+// page. Brace-balanced with string awareness; returns null when absent/malformed.
+function extractTerminalParams(html: string): Record<string, unknown> | null {
+  const marker = html.indexOf("__terminal_params");
+  if (marker < 0) return null;
+  const start = html.indexOf("{", marker);
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < html.length; i++) {
+    const ch = html[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) {
+      try {
+        const parsed = JSON.parse(html.slice(start, i + 1));
+        return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+interface TerminalInfo {
+  terminal_company: string;
+  terminal_servers: string[];
+}
+
+function terminalInfo(html: string): TerminalInfo | null {
+  const params = extractTerminalParams(html);
+  if (!params) return null;
+  const broker = params.broker && typeof params.broker === "object" ? (params.broker as Record<string, unknown>) : null;
+  const company = typeof broker?.name === "string" ? broker.name : "";
+  const servers = new Set<string>();
+  if (typeof params.trade_server_demo === "string") servers.add(params.trade_server_demo);
+  if (typeof params.trade_server_real === "string") servers.add(params.trade_server_real);
+  if (Array.isArray(params.servers)) {
+    for (const s of params.servers) {
+      if (s && typeof s === "object" && typeof (s as Record<string, unknown>).server === "string") {
+        servers.add((s as Record<string, unknown>).server as string);
+      }
+    }
+  }
+  if (!company && servers.size === 0) return null;
+  return { terminal_company: company, terminal_servers: [...servers].slice(0, 10) };
+}
+
+interface ProbeResult {
+  code: number;
+  info: TerminalInfo | null;
+}
+
+async function probe(url: string): Promise<ProbeResult> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
     const res = await fetch(url, { signal: ctrl.signal, redirect: "follow", headers: { "User-Agent": "Mozilla/5.0 BrokerWssFinder" } });
     if (res.status === 403) {
       res.body?.cancel().catch(() => {});
-      return 403; // host exists and refuses bots - good sign the web terminal is there
+      return { code: 403, info: null }; // host exists and refuses bots - good sign the web terminal is there
     }
     if (res.status !== 200) {
       res.body?.cancel().catch(() => {});
-      return res.status;
+      return { code: res.status, info: null };
     }
-    return META_MARKER.test(await readSome(res)) ? 200 : 0;
+    const html = await readSome(res);
+    return { code: META_MARKER.test(html) ? 200 : 0, info: terminalInfo(html) };
   } catch {
-    return 0;
+    return { code: 0, info: null };
   } finally {
     clearTimeout(timer);
   }
@@ -59,11 +121,20 @@ async function probe(url: string): Promise<number> {
 
 async function findDomain(domain: string) {
   const urls = PATTERNS.map((p) => `https://${p}.${domain}.com`);
-  const codes = await Promise.all(urls.map(probe));
-  const index = codes.findIndex((c) => c === 200 || c === 403);
-  if (index < 0) return { domain, found_url: "", wss_url: "" };
+  const probes = await Promise.all(urls.map(probe));
+  // Prefer a page that carries __terminal_params (official MetaQuotes web terminal);
+  // fall back to any 200/403 host as before.
+  const withParams = probes.findIndex((p) => p.info !== null);
+  const index = withParams >= 0 ? withParams : probes.findIndex((p) => p.code === 200 || p.code === 403);
+  if (index < 0) return { domain, found_url: "", wss_url: "", terminal_company: "", terminal_servers: [] as string[] };
   const host = new URL(urls[index]).host;
-  return { domain, found_url: urls[index], wss_url: `wss://${host}/terminal` };
+  return {
+    domain,
+    found_url: urls[index],
+    wss_url: `wss://${host}/terminal`,
+    terminal_company: probes[index].info?.terminal_company ?? "",
+    terminal_servers: probes[index].info?.terminal_servers ?? [],
+  };
 }
 
 Deno.serve(async (req: Request) => {
