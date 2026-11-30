@@ -75,9 +75,12 @@ def _wrap_ws_connect(module, name):
     @functools.wraps(fn)
     def wrapped(url, *args, **kwargs):
         params = _params(fn)
+        suppress_origin = _suppress_origin(url)
         origin = _origin_for_terminal(url)
         if params:
-            if origin and _supports(params, "origin"):
+            if suppress_origin:
+                kwargs.pop("origin", None)
+            elif origin and _supports(params, "origin"):
                 kwargs.setdefault("origin", origin)
             for key in ("extra_headers", "additional_headers", "header"):
                 if _supports(params, key):
@@ -97,7 +100,8 @@ def install_browser_ws_headers():
     Patches the websocket libraries underneath the SDK so every connection
     carries browser User-Agent / Accept-Language headers. Most brokers also
     need the web-terminal Origin; FxPro instead rejects any handshake that
-    has an Origin header, so _suppress_origin skips it there.
+    has an Origin header, so _suppress_origin removes it there and disables
+    websocket-client's automatic Origin generation.
     Must be called before mtsocketapi is imported.
     """
     try:
@@ -118,8 +122,13 @@ def install_browser_ws_headers():
 
             @functools.wraps(orig_connect)
             def ws_connect(self, url, *args, **kwargs):
+                suppress_origin = _suppress_origin(url)
                 origin = _origin_for_terminal(url)
-                if origin and _supports(params, "origin") and kwargs.get("origin") is None:
+                if suppress_origin:
+                    kwargs.pop("origin", None)
+                    if _supports(params, "suppress_origin"):
+                        kwargs["suppress_origin"] = True
+                elif origin and _supports(params, "origin") and kwargs.get("origin") is None:
                     kwargs["origin"] = origin
                 if _supports(params, "header"):
                     extra = kwargs.get("header")
@@ -129,6 +138,8 @@ def install_browser_ws_headers():
                         lines = [extra]
                     else:
                         lines = [str(h) for h in extra]
+                    if suppress_origin:
+                        lines = [line for line in lines if not line.lower().startswith("origin:")]
                     kwargs["header"] = [f"{k}: {v}" for k, v in BROWSER_HEADERS.items()] + lines
                 return orig_connect(self, url, *args, **kwargs)
 
@@ -142,7 +153,7 @@ install_browser_ws_headers()
 
 from mtsocketapi import MT5WebClient, MT5WebClientOptions, Side
 
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 DEFAULT_WEB_TERMINAL = "wss://web.metatrader.app/terminal"
 HEARTBEAT_SECONDS = 5
 RECONNECT_SECONDS = 10
@@ -288,7 +299,7 @@ class Account:
             self.error = str(e)[:200]
             log(f"{self.name} login failed ({self.server or '-'} via {self.url}): {self.error}")
             if "403" in self.error or "forbidden" in self.error.lower():
-                hint = "FxPro-style broker: Origin header is already suppressed for *.fxpro.group." if _suppress_origin(self.url) else "Browser Origin / User-Agent headers are already sent."
+                hint = "FxPro-style broker: Origin header and websocket-client automatic Origin are suppressed for *.fxpro.group." if _suppress_origin(self.url) else "Browser Origin / User-Agent headers are already sent."
                 log(f"  {hint} If this keeps failing, the broker wants a browser session (cookies); the next step is the browser-session route.")
             elif self.url == DEFAULT_WEB_TERMINAL and self.server and not self.server.startswith("MetaQuotes"):
                 log("  Hint: put your broker's MT5 web terminal address (wss://...) in web_terminal_url for this account.")
