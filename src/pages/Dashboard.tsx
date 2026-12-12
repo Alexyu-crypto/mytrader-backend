@@ -5,6 +5,7 @@ import { useCopyEngine, type EngineHealth, type LogTone } from '@/hooks/useCopyE
 import { AccountsTable } from '@/components/AccountsTable';
 import { formatCurrency, formatSigned as signed, isOnline, timeAgo } from '@/lib/format';
 import { CopyGroupSubtotals } from '@/components/CopyGroupSubtotals';
+import { BinanceConnectionCard } from '@/components/dashboard/BinanceConnectionCard';
 import { supabase } from '@/lib/supabase';
 import { TradingRulesPage } from '@/pages/TradingRules';
 
@@ -166,6 +167,8 @@ export function Dashboard({ canEdit, isAdmin }: { canEdit: boolean; isAdmin: boo
       {!loading && typeFilter !== 'master' && (
         <CopyGroupSubtotals accounts={filteredAccounts} positions={filteredPositions} closedPl={closedPl} />
       )}
+
+      <BinanceConnectionCard />
 
       <div>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">

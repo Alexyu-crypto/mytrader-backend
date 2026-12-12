@@ -24,6 +24,10 @@
     "terminal-installer": {
       "hasChanged": false,
       "hash": "a267f8d0e506623f6b4ceb7cc4b128b01e340fc4367207cd36995c201ca55bdc"
+    },
+    "binance-trade": {
+      "hasChanged": false,
+      "hash": "1ef9b8ec74ca9345fb5df6ffd050ba4d2c4e7e078593b69cb58d995b9c9390ce"
     }
   }
 }
