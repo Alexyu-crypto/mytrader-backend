@@ -5,7 +5,7 @@
 - React + Vite + Supabase web app for real-time MetaTrader (MT4/MT5) account monitoring, trade history tracking, and multi-broker copy trading management.
 - Integrates MetaApi cloud service to relay account/trade data via custom Expert Advisors.
 - Target users: traders managing multiple MT accounts across brokers (live monitoring + copy-trade execution).
-- Now also integrates Binance Futures (read balance + order preview) via Edge Function.
+- Also integrates Binance Futures (read balance + order preview) — now via Queue + VM mode (see decisions).
 
 ## Brand personality & voice
 
@@ -21,11 +21,13 @@
 
 ## Decisions, constraints & rationale
 
-- **`binance-trade` Edge Function (deployed):** actions `get-balance` (Binance USDT-M futures balance) and `preview-order` (BUY/SELL + entry + TP/SL → DRY_RUN calculation only: notional, margin, leverage, TP/SL %, P&L, risk-reward; never places real orders).
-- **Secrets policy:** Binance keys must never be hardcoded or placed in frontend; read server-side via `Deno.env.get('BINANCE_API_KEY')` / `BINANCE_API_SECRET` (already present in Supabase Secrets).
-- **IP whitelist limitation:** Supabase egress uses shared/non-fixed IPs, so Binance IP whitelisting likely won't work; function returns a clear bilingual error ("Supabase IP 未加入 Binance 白名單") instead of crashing.
-- `get-balance` restricted to logged-in admins/traders.
-- **Supabase free-tier limits are a critical constraint** (250 MB DB, 100K Edge Function invocations, etc.). Last analysis: DB at 764 MB (app tables ~10 MB; likely job-log bloat, unconfirmed); Edge Function invocations ~864K/month due to 3s MetaApi relay job. No changes made yet; options: slow relay to ~1min, upgrade plan, or fix log bloat first (option 3 recommended first).
+- **Queue + VM mode (current, user-mandated):** Direct Binance calls from Supabase are blocked (shared egress IP not whitelisted / blocked by Binance). New `trade_queue` table: `id, side, symbol, quantity, tp, sl, status (pending/done/failed), result, created_at`, with RLS — frontend may insert/read only; VM (service permissions) updates status/result.
+- **"測試 Binance 連接" button no longer calls Binance directly.** It inserts a `trade_queue` row with `status = pending` (test row: side = TEST / BTCUSDT, connection test only), shows「等待 VM 執行中...」, and polls every 3s until the VM worker writes done/failed + result.
+- **`binance-trade` Edge Function retained untouched** (actions `get-balance`, `preview-order` — DRY_RUN only), for possible future use; frontend must not call it for order placement.
+- **Hard rule (user):** No trade execution toggle; no real orders; no live trading without explicit user confirmation.
+- **Pending infra piece:** a VM worker script that polls `trade_queue` for pending rows, calls Binance from the VM's whitelisted IP, and updates status/result. Offered to user; not yet written.
+- **Secrets policy:** Binance keys never hardcoded or in frontend; read server-side via `Deno.env.get(...)` (already in Supabase Secrets).
+- **Supabase free-tier limits are a critical constraint** (DB at 764 MB, app tables ~10 MB; likely job-log bloat, unconfirmed). Edge Function invocations ~864K/month due to 3s MetaApi relay job. Options: slow relay to ~1min, upgrade plan, or fix log bloat first (option 3 recommended first).
 - Scaling to ~300 MT accounts: invocation count roughly flat (batch fetch), but DB storage/compute/realtime grow ~27x on trade history.
 - Assistant cannot read live Supabase usage meter — estimates derived from app schedules and DB queries.
 
@@ -33,7 +35,7 @@
 
 - **Unconfirmed:** background job logs as cause of 764 MB DB bloat (query timed out).
 - **Unresolved:** user's choice for Edge Function invocation reduction (slow relay vs upgrade plan).
-- **Unresolved:** whether the "測試 Binance 連接" button should move elsewhere (user asked for "CatTraderX 主頁"; no such page exists — placed on Dashboard provisionally).
-- **Unconfirmed:** actual Binance connectivity — shared-IP whitelist error expected on first live test; awaiting user's preview test result.
-- **Note:** account AC 592264566 / magic 77000 not found in DB; only two MetaApi accounts exist (`M-A-80020103-ICMarketsSC`, `M-CX-460000745-FXPRO`).
+- **Unresolved:** whether to write the VM worker script — awaiting user's go-ahead.
+- **Deferred by user (do not act on in current task):** MT4 / magic 77000 account issues. Note: only two MetaApi accounts exist (`M-A-80020103-ICMarketsSC`, `M-CX-460000745-FXPRO`).
+- **Unconfirmed:** end-to-end Queue + VM flow — awaiting user's test result after VM worker runs.
 - **Assumption:** one Edge Function call fetches all MetaApi accounts in a batch.
