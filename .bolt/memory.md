@@ -3,32 +3,37 @@
 ## Product intent & audience
 
 - React + Vite + Supabase web app for real-time MetaTrader (MT4/MT5) account monitoring, trade history tracking, and multi-broker copy trading management.
-- Integrates with MetaApi cloud service to relay account/trade data via custom Expert Advisors.
-- Target users: traders managing multiple MT accounts across brokers, needing live monitoring and copy-trade execution.
+- Integrates MetaApi cloud service to relay account/trade data via custom Expert Advisors.
+- Target users: traders managing multiple MT accounts across brokers (live monitoring + copy-trade execution).
+- Now also integrates Binance Futures (read balance + order preview) via Edge Function.
 
 ## Brand personality & voice
 
 - Technical, direct, data-driven communication style.
-- Bilingual context: user communicates in Traditional Chinese; assistant responds in same language.
+- User communicates in Traditional Chinese (Cantonese-flavoured); assistant responds in Traditional Chinese.
 
 ## Visual design & UX direction
 
-- `.bolt/prompt` specifies: beautiful, production-worthy, non-cookie-cutter designs; Tailwind CSS + Lucide React icons; `@/` path alias for imports. (Not restated here.)
-- Inferred: dashboard-heavy UI with real-time data tables, status indicators, account cards, trade history views.
+- `.bolt/prompt` specifies: beautiful, production-worthy, non-cookie-cutter designs; Tailwind CSS + Lucide React icons; `@/` path alias. (Not restated.)
+- Dashboard-heavy UI: real-time data tables, status indicators, account cards, trade history views.
+- Public homepage is "MyTrader Tools"; authenticated homepage is Dashboard — admin/trader-facing controls (e.g. Binance test button) belong on the Dashboard, not the public login page.
+- Bilingual (中/EN) success/error messaging pattern in UI feedback.
 
 ## Decisions, constraints & rationale
 
-- **Supabase free-tier limits are a critical constraint.** Included quotas: 250 MB DB storage, 100 hrs DB compute, 100K Edge Function invocations, 100K Realtime events, 1 GB file storage, 30 GB bandwidth, 1M hosting requests.
-- **Current state (as of this turn): DB reports 764 MB total** — well over 250 MB limit. App's own tables are ~10 MB; bulk is likely background job logs (unconfirmed, query timed out).
-- **Edge Function invocations estimated at ~864K/month** — ~8-9x over the 100K limit. Root cause: a background job calls MetaApi relay every 3 seconds, 24/7 (~28,800 calls/day). One call handles all accounts, so invocations don't scale per-account.
-- **Scaling to 300 MT accounts:** Edge Function invocations stay roughly same (not per-account), but DB storage grows with trade history (~27x current data), compute and realtime events rise significantly. Would exceed 250 MB DB storage within months.
-- **No changes made yet** — user was asked to choose between: (1) slow relay from 3s to ~1min (~43K invocations/month, but copy delay up to 1 min), (2) keep 3s speed and upgrade plan, (3) fix storage/log cleanup first. Assistant recommended option 3 first, then decide on 1 vs 2.
-- **Assistant cannot read live Supabase usage meter** (Bolt Settings → Cloud → Monthly usage) — estimates derived from app's own schedules and DB queries.
+- **`binance-trade` Edge Function (deployed):** actions `get-balance` (Binance USDT-M futures balance) and `preview-order` (BUY/SELL + entry + TP/SL → DRY_RUN calculation only: notional, margin, leverage, TP/SL %, P&L, risk-reward; never places real orders).
+- **Secrets policy:** Binance keys must never be hardcoded or placed in frontend; read server-side via `Deno.env.get('BINANCE_API_KEY')` / `BINANCE_API_SECRET` (already present in Supabase Secrets).
+- **IP whitelist limitation:** Supabase egress uses shared/non-fixed IPs, so Binance IP whitelisting likely won't work; function returns a clear bilingual error ("Supabase IP 未加入 Binance 白名單") instead of crashing.
+- `get-balance` restricted to logged-in admins/traders.
+- **Supabase free-tier limits are a critical constraint** (250 MB DB, 100K Edge Function invocations, etc.). Last analysis: DB at 764 MB (app tables ~10 MB; likely job-log bloat, unconfirmed); Edge Function invocations ~864K/month due to 3s MetaApi relay job. No changes made yet; options: slow relay to ~1min, upgrade plan, or fix log bloat first (option 3 recommended first).
+- Scaling to ~300 MT accounts: invocation count roughly flat (batch fetch), but DB storage/compute/realtime grow ~27x on trade history.
+- Assistant cannot read live Supabase usage meter — estimates derived from app schedules and DB queries.
 
 ## Open questions & assumptions
 
-- **Unconfirmed:** whether background job logs are the cause of 764 MB DB bloat (confirming query timed out).
-- **Unresolved:** user's preferred approach for reducing Edge Function invocations (slow relay vs upgrade plan).
-- **Assumption:** one Edge Function call fetches data for all MetaApi accounts in a batch (not per-account calls).
-- **Unknown:** actual live usage for web hosting bandwidth/requests and realtime events (site was paused at time of analysis).
-- **Unknown:** user's tolerance for copy-trade latency if relay is slowed to 1-minute intervals.
+- **Unconfirmed:** background job logs as cause of 764 MB DB bloat (query timed out).
+- **Unresolved:** user's choice for Edge Function invocation reduction (slow relay vs upgrade plan).
+- **Unresolved:** whether the "測試 Binance 連接" button should move elsewhere (user asked for "CatTraderX 主頁"; no such page exists — placed on Dashboard provisionally).
+- **Unconfirmed:** actual Binance connectivity — shared-IP whitelist error expected on first live test; awaiting user's preview test result.
+- **Note:** account AC 592264566 / magic 77000 not found in DB; only two MetaApi accounts exist (`M-A-80020103-ICMarketsSC`, `M-CX-460000745-FXPRO`).
+- **Assumption:** one Edge Function call fetches all MetaApi accounts in a batch.
